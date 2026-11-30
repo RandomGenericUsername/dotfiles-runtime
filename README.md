@@ -39,8 +39,11 @@ Global flag: `--format {json,plain,rich}` (via `cli-output`).
 - Multi-surface groups publish `<stem>@<surface>.svg` per served surface, with
   `serves` and any per-row `surface` override honored. Single-surface groups
   keep today's bare `<stem>.svg` names byte-identically (wlogout's CSS
-  references never move), and a `schema_major 1` corpus keeps the pre-surface
-  single render, so the pinned `dotfiles-assets v1.0.0` window is unaffected.
+  references never move); a `schema_major 1` corpus keeps the pre-surface
+  single render. `dotfiles-assets v1.0.0` is already `schema_major 2` with four
+  multi-surface groups (battery, microphone, power-menu, volume), so its pin
+  bump publishes `@surface` names for those groups and must move together with
+  `ags-platform v1.4.0` and the call-site migration.
 - `styles`/`surface_styles` are consumed as declared data: the full
   `state x style` grid renders per surface, so a consumer selecting
   `surface_styles[surface] else styles[0]` (or a flipped map) already has its

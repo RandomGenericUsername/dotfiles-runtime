@@ -134,18 +134,27 @@ uv run python scripts/icon-manifest-platform-check.py --manifest <out>/icons.jso
 | `b505866` | `tickets: file REQ-149 per-surface rendering + manifest producer` |
 | `9e68d2a` | `feat(REQ-149): per-surface icon rendering + the one icons.json producer` |
 | `fd0bb2f` | `feat(REQ-149): evict a pre-surface icons entry at the same key` |
-| this closeout commit | `docs(REQ-149): close with the 1.7.0 evidence` |
+| `06c9782` | `docs(REQ-149): close with the 1.7.0 evidence` |
+| this commit | `docs(REQ-149): correct the corpus-pin claim; release 1.7.1` |
 
 ## Rollout (composition, not edited here)
 
-- The artifact-name change is gated on the CORPUS: it appears only when the
-  spine's `icon-mappings/icons.yaml` is `schema_major 2` (`dotfiles-assets
-  v1.1.1`). Under the current `dotfiles-assets v1.0.0` pin the runtime keeps the
-  pre-surface single render, byte-identical.
-- `dotfiles-assets v1.1.1`, `ags-platform v1.4.0`, this tag and the slice-7
-  call-site migration must land as one composition move: once the corpus is v2,
-  a multi-surface group publishes only `@<surface>` names, so an un-migrated
-  caller asking for the bare stem resolves to nothing.
+- The artifact-name change is gated on the CORPUS's ``schema_major``, not on
+  this tag. ``dotfiles-assets v1.0.0`` — the pin in place when this slice
+  landed — is ALREADY ``schema_major 2``: all 23 groups declare ``surface`` and
+  four serve two surfaces (battery, microphone, power-menu/wallpaper+solid,
+  volume). ``v1.1.1`` adds ``bluetooth`` to that set and gives it
+  ``styles``/``surface_styles``. Only a corpus BEFORE ``v1.0.0`` is
+  `schema_major 1` and receives the pre-surface single render.
+- So the pin bump is a visible change on its own: those four groups stop
+  publishing bare stems and start publishing `@<surface>` names. It must land
+  as one composition move with `ags-platform v1.4.0` and the slice-7 call-site
+  migration; an un-migrated caller asking for the bare stem then resolves to
+  nothing.
+- The icons layer's eviction guard covers the hosts that already cached a
+  v1.0.0 entry under this runtime: the entry key does not fold the renderer's
+  output shape, so the first run after the pin bump re-renders instead of
+  serving the bare-name entry as a hit.
 - The one-producer switch tells `dotfiles-v3` to retire
   `scripts/sync-icons-manifest.py` (and its `CARRY` tuple) in the same move; the
   runtime's `current/icons/icons.json` is the artifact to point at.

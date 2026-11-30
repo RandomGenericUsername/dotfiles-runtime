@@ -1,3 +1,17 @@
+## v1.7.1 — 2026-11-29
+
+Documentation correction to the `v1.7.0` release notes; no behaviour change.
+
+- `dotfiles-assets v1.0.0` (the current composition pin) is ALREADY
+  `schema_major 2`: 23 groups declare `surface` and four serve more than one
+  (battery, microphone, power-menu, volume). Only `bluetooth` gains
+  `styles`/`surface_styles` in `v1.1.1`. The `v1.7.0` notes claimed the
+  `v1.0.0` window kept the pre-surface render; it does not — the pin bump
+  publishes `@surface` names for those four groups and therefore must move in
+  one composition change with `ags-platform v1.4.0` and the slice-7 call sites.
+- The pre-surface single render still exists and is still what a
+  `schema_major 1` corpus (assets before `v1.0.0`) receives.
+
 ## v1.7.0 — 2026-11-29
 
 Per-surface icon rendering and the one `icons.json` producer (REQ-149 slice 6).

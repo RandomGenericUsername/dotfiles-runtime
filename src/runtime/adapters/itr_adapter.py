@@ -43,9 +43,10 @@ a render dimension, so one ``itr render`` is no longer the whole job:
   manifest is recorded in ``artifact_hashes`` like every SVG: a cache entry may
   not hold an unrecorded file (``cache.match_entry_artifacts``) and the staged
   entry is digest-verified before it is published.
-- A ``schema_major 1`` mapping file (the pinned ``dotfiles-assets v1.0.0``
-  window) keeps the pre-surface behaviour exactly: one render into the entry,
-  bare names, no manifest.
+- A ``schema_major 1`` mapping file (assets before ``v1.0.0``) keeps the
+  pre-surface behaviour exactly: one render into the entry, bare names, no
+  manifest. ``v1.0.0`` already declares ``surface`` for all 23 groups, so it
+  takes the per-surface path.
 """
 
 from __future__ import annotations
@@ -482,8 +483,8 @@ class ItrAdapter(IIconRenderer):
         # 7-9. Render. A schema_major 2 corpus renders once per surface with
         # that surface's ink projected into a temporary mapping copy, then the
         # artifacts are assembled under their contract names and the consumer
-        # manifest is written beside them. A pre-surface corpus (the pinned
-        # assets v1.0.0 window) keeps the single render into output_dir.
+        # manifest is written beside them. A pre-surface corpus (assets before
+        # v1.0.0) keeps the single render into output_dir.
         document = self._load_corpus_document(effective_mappings)
         corpus = IconCorpus.from_document(document) if document is not None else None
         if corpus is None:
