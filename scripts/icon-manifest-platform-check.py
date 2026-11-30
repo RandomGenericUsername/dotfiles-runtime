@@ -109,7 +109,7 @@ for (const [name, declared] of Object.entries(groups)) {
     }
   }
 }
-console.log(`chain OK: ${checked - blank}/${checked} (group, surface, state) resolutions have an artifact`)
+console.log(`chain OK: ${checked - blank}/${checked} (group, surface, state) resolutions resolved`)
 for (const problem of problems) console.log(`  BLANK ${problem}`)
 if (blank > 0) process.exit(1)
 """
@@ -124,7 +124,14 @@ def _workspace_roots() -> list[Path]:
     roots = [_REPO_ROOT]
     try:
         collected = subprocess.run(
-            ["git", "-C", str(_REPO_ROOT), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            [
+                "git",
+                "-C",
+                str(_REPO_ROOT),
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ],
             capture_output=True,
             text=True,
             timeout=30,

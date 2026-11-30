@@ -55,6 +55,7 @@ from runtime.adapters.hashing import (
     icons_entry_hash,
     skin_entry_hash,
 )
+from runtime.adapters.itr_adapter import expected_manifest
 from runtime.adapters.seeder import CacheSeeder
 from runtime.application.palette_conformance import require_palette_conformance
 from runtime.domain.models import (
@@ -98,6 +99,25 @@ _WARNED: set[str] = set()
 def _dev_inputs_root() -> Path | None:
     raw = os.environ.get(_DEV_INPUTS_ROOT_ENV)
     return Path(raw).expanduser().resolve() if raw else None
+
+
+def _icons_entry_is_current(entry_dir: Path, mappings_path: Path) -> bool:
+    """Whether an existing icons entry matches the corpus it would re-render.
+
+    A pre-surface (v1) corpus has no manifest, so directory existence stays the
+    whole check. A ``schema_major 2`` corpus must have published the manifest
+    the current mapping file projects to: same bytes, in ``icons.json``. That
+    catches a legacy entry at the same key (bare stems, no manifest) and any
+    producer-format drift, which would otherwise be served as a cache hit.
+    """
+    expected = expected_manifest(mappings_path)
+    if expected is None:
+        return True
+    manifest_path = entry_dir / "icons.json"
+    try:
+        return manifest_path.is_file() and manifest_path.read_bytes() == expected
+    except OSError:
+        return False
 
 
 def _matches(path: Path, kind: str) -> bool:
@@ -564,6 +584,14 @@ class DerivationPipeline:
         renderer receives those same paths verbatim. There is no runtime
         retargeting overlay and no contrast policy.
 
+        A ``schema_major 2`` corpus also makes the layer's ``icons.json`` part
+        of the entry's identity: an entry rendered before per-surface rendering
+        carries bare stems and no manifest at the SAME entry hash (the key
+        covers the mapping bytes, which did not move). Treating it as a hit
+        would publish artifacts the surface-aware consumer cannot resolve — the
+        documented dead widget — so a manifest-less entry for a v2 corpus is
+        evicted and regenerated here, exactly like an incomplete palette entry.
+
         Raises:
             RuntimeError: on a missing spine input or an adapter entry-hash
                 mismatch. The caller applies the failure policy (icons are
@@ -577,8 +605,15 @@ class DerivationPipeline:
 
         ieh = icons_entry_hash(palette_entry_hash, templates_hash, mappings_hash_val)
         target = cache_entry_path(self._state_root, "icons", ieh)
-        if target.exists():
+        if target.exists() and _icons_entry_is_current(target, mappings_path):
             return self._seeder.load_icons_entry(target), True
+        if target.exists():
+            logger.warning(
+                "icons cache entry %s predates the schema_major 2 manifest "
+                "(or carries stale artifact names); evicting and re-rendering",
+                ieh[:12],
+            )
+            shutil.rmtree(target, ignore_errors=True)
 
         entry_holder: list[IconsEntry] = []
 

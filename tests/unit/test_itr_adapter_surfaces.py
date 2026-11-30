@@ -213,10 +213,11 @@ def fixture_renders(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
                 tokens.update(entry.get("color_mappings") or {})
                 tokens.update(variant.get("color_mappings") or {})
                 body = (templates / variant["template"]).read_text()
-                (out / variant["output"]).write_text(
-                    TOKEN.sub(lambda m: str(colors.get(tokens[m.group(1)], "")), body),
-                    encoding="utf-8",
-                )
+
+                def _substitute(match: re.Match[str], table: dict[str, str] = tokens) -> str:
+                    return str(colors.get(table[match.group(1)], ""))
+
+                (out / variant["output"]).write_text(TOKEN.sub(_substitute, body), encoding="utf-8")
         # The real itr records a reported count; the adapter only needs exit 0.
         return subprocess.CompletedProcess(args, 0, "", "")
 

@@ -292,10 +292,11 @@ class TestManifestProjection:
 
     def test_bytes_are_the_consumer_wire_format(self) -> None:
         payload = manifest_bytes(DOCUMENT)
+        expected = (
+            json.dumps(manifest_document(DOCUMENT), indent=2, sort_keys=True) + "\n"
+        ).encode("utf-8")
         assert payload.endswith(b"\n")
-        assert payload == (json.dumps(manifest_document(DOCUMENT), indent=2, sort_keys=True) + "\n").encode(
-            "utf-8"
-        )
+        assert payload == expected
         # Sorted keys: the consumer's projection and the composition's drift
         # script both serialise this way, so a re-serialisation is a no-op.
         assert payload.index(b'"battery"') < payload.index(b'"bluetooth"')

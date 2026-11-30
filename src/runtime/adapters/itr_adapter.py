@@ -89,6 +89,49 @@ _EMPTY_DIR_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b
 _MANIFEST_NAME = "icons.json"
 
 
+def load_corpus_document(mappings: Path) -> dict[str, Any] | None:
+    """Parse a mapping FILE into a group map; ``None`` for a dir/discovery.
+
+    A file that cannot be parsed fails loud: the artifact names and the manifest
+    are derived from this document, so a half-read corpus would publish a
+    manifest that disagrees with the SVGs.
+    """
+    try:
+        if not mappings.is_file():
+            return None
+    except OSError:
+        return None
+    try:
+        text = mappings.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise RuntimeError(f"cannot read icon mappings {mappings}: {exc}") from exc
+    try:
+        document = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise RuntimeError(f"cannot parse icon mappings {mappings}: {exc}") from exc
+    if not isinstance(document, Mapping):
+        raise RuntimeError(
+            f"icon mappings {mappings} is not a group map (got {type(document).__name__})"
+        )
+    return dict(document)
+
+
+def expected_manifest(mappings: Path) -> bytes | None:
+    """The ``icons.json`` the current mapping file projects to.
+
+    ``None`` for a pre-surface corpus (no manifest is produced) or when the
+    mapping input is a directory (discovery mode). Used by the derivation
+    pipeline to decide whether an existing icons entry is still current, and by
+    the render itself to write the artifact.
+    """
+    document = load_corpus_document(mappings)
+    if document is None:
+        return None
+    if IconCorpus.from_document(document) is None:
+        return None
+    return manifest_bytes(document)
+
+
 def _validate_itr_bin(itr_bin: str | None) -> str | None:
     if itr_bin is None:
         return None
@@ -533,30 +576,8 @@ class ItrAdapter(IIconRenderer):
     # ------------------------------------------------------------------ #
 
     def _load_corpus_document(self, mappings: Path) -> dict[str, Any] | None:
-        """Parse the mapping FILE into a group map; ``None`` for a dir/discovery.
-
-        A file that cannot be parsed fails loud: the runtime now derives the
-        artifact names and the manifest from this document, so a half-read
-        corpus would publish a manifest that disagrees with the SVGs.
-        """
-        try:
-            if not mappings.is_file():
-                return None
-        except OSError:
-            return None
-        try:
-            text = mappings.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise RuntimeError(f"cannot read icon mappings {mappings}: {exc}") from exc
-        try:
-            document = yaml.safe_load(text)
-        except yaml.YAMLError as exc:
-            raise RuntimeError(f"cannot parse icon mappings {mappings}: {exc}") from exc
-        if not isinstance(document, Mapping):
-            raise RuntimeError(
-                f"icon mappings {mappings} is not a group map (got {type(document).__name__})"
-            )
-        return dict(document)
+        """The parsed group map for one render (see :func:`load_corpus_document`)."""
+        return load_corpus_document(mappings)
 
     @staticmethod
     def _default_ink_tokens(mappings_dir: Path) -> tuple[str, ...]:
