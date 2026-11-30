@@ -44,7 +44,7 @@
 
 ## Bugs
 
-- [BUG-023-overlay-surface-role](./BUG-023-overlay-surface-role/ticket.md) — Seed refuses every generation because the vendored appearance schema predates `surface.overlay` | `in-progress` | severity: high | worktree: .worktrees/BUG-023/ | branch: ticket/BUG-023-overlay-surface-role
+- [BUG-023-overlay-surface-role](./BUG-023-overlay-surface-role/ticket.md) — Seed refuses every generation because the vendored appearance schema predates `surface.overlay` | `done` | tag: v1.7.2 | severity: high | worktree: .worktrees/BUG-023/ | branch: ticket/BUG-023-overlay-surface-role
 - [BUG-021-renderer-version-cache-identity](./BUG-021-renderer-version-cache-identity/ticket.md) — Renderer version is absent from skin/appearance/generation identity, so a conf renderer fix keeps the old cached kitty.conf | `done` | severity: high | worktree: .worktrees/BUG-021/ | branch: ticket/BUG-021-renderer-version-cache-identity | tag: v1.5.2
 - [BUG-022-palette-cascade-icons-effects](./BUG-022-palette-cascade-icons-effects/ticket.md) — Wallpaper set keeps stale icons/effects cache entries when a new palette or wallpaper changes their inputs | `done` | severity: high | worktree: .worktrees/BUG-022/ | branch: ticket/BUG-022-palette-cascade-icons-effects | tag: v1.5.3
 - [BUG-020-kitty-conf-px-to-pt](./BUG-020-kitty-conf-px-to-pt/ticket.md) — Kitty `conf` artifact keeps `px` suffixes because the conf renderer never applies the px→pt rule | `done` | severity: high | worktree: .worktrees/BUG-020/ | branch: ticket/BUG-020-kitty-conf-px-to-pt | tag: v1.5.1

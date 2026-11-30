@@ -1,3 +1,22 @@
+## v1.7.2 — 2026-11-30
+
+Consume contracts v0.14.0 so the seed accepts the additive `surface.overlay`
+role; no runtime behaviour change beyond validation.
+
+- The vendored and embedded `appearance-manifest` / `appearance-json` schemas
+  sync to contracts `v0.14.0`, which adds the optional `surface.overlay` role
+  (`overlayRole`) and leaves every existing role required and unchanged.
+- `CONTRACT_PIN` moves to the contracts `v0.14.0` annotated tag object
+  (`7fa78e1de665eda2653af1295a23325d3fcc66b6`, peeled `2b4a662`) and
+  `cli-invocation-contract` is pinned at `v0.14.0`.
+- This unblocks the real `dotfiles-assets v1.2.0`
+  `skins/manifests/terminal-host.toml`, whose `[groups.surface.overlay]` table
+  the v0.13.0 vendored schema rejected, so appearance generation refused
+  every seed.
+- New regression coverage validates a byte-copy of that overlay manifest
+  through `appearance_manifest_validator`, proves an unknown surface role
+  still fails closed, and proves a non-overlay manifest still resolves.
+
 ## v1.7.1 — 2026-11-29
 
 Documentation correction to the `v1.7.0` release notes; no behaviour change.

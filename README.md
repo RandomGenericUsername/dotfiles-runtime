@@ -28,6 +28,17 @@ Global flag: `--format {json,plain,rich}` (via `cli-output`).
 
 ## Release notes
 
+**1.7.2** — consume contracts v0.14.0 (`surface.overlay`).
+
+- The vendored/embedded `appearance-manifest` and `appearance-json` schemas
+  move to contracts `v0.14.0`, which adds the optional `surface.overlay`
+  role. Every pre-existing role stays required, so the change is additive.
+- `CONTRACT_PIN` moves to the `v0.14.0` annotated tag object and the
+  `cli-invocation-contract` pin moves to `v0.14.0`.
+- The real `dotfiles-assets v1.2.0` `terminal-host.toml` authors
+  `[groups.surface.overlay]`; the v0.13.0 schema refused it and the seed
+  could not publish a generation. It now validates and resolves.
+
 **1.7.0** — per-surface icon rendering and the one `icons.json` producer
 (REQ-149 slice 6).
 
