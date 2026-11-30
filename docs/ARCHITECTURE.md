@@ -42,7 +42,8 @@ not import `os`, `pathlib`, `io`, `subprocess`, `socket` or `shutil`.
 2. **Derive** the wallpaper entry, palette, effects, icons and selected skin:
    - `tpr generate <wallpaper> --format …` (8 formats),
    - `weg batch all -- <wallpaper>`,
-   - `itr render [<icons.yaml>]`,
+   - `itr render <icons.yaml>` once per corpus surface (surface ink projected; the
+     icons layer also carries the `icons.json` consumer manifest),
    - skin manifest (`schema_major = 1`, `name`, six token groups) + shared
      `<configDir>.gtk.css.j2` templates (`{{SKIN_*}}` expansion, palette-independent).
 3. **Cache** every artifact by its content hash under
@@ -73,7 +74,18 @@ not import the CLI, parse stdout as JSON, or `command -v` to choose a binary.
 | --- | --- | --- | --- |
 | `tpr_adapter.py` | `tpr generate <wallpaper> --format …` (8 formats) | `THEME__OUTPUT__DIRECTORY`, `THEME__OUTPUT__OVERWRITE=true`, `THEME__OUTPUT__DEFAULT_MODE`, `THEME__GENERATION__ENGINE`, `THEME__RUNTIME__MODE`, `THEME__TEMPLATES__DIRECTORY` | eight palette files, hashed |
 | `weg_adapter.py` | `weg batch all -- <wallpaper>` | `WALLPAPER__OUTPUT__DIRECTORY` | effect images, hashed |
-| `itr_adapter.py` | `itr render [<icons.yaml>]` | `ICON_RENDERER__OUTPUT__OUTPUT_DIR`, `ICON_RENDERER__COLOR_SCHEME__PATH`, `ICON_RENDERER__TEMPLATES__DIR` | SVGs, hashed |
+| `itr_adapter.py` | `itr render <icons.yaml>` (one pass per corpus surface) | `ICON_RENDERER__OUTPUT__OUTPUT_DIR`, `ICON_RENDERER__COLOR_SCHEME__PATH`, `ICON_RENDERER__TEMPLATES__DIR` | `<stem>@<surface>.svg` for a multi-surface group (bare `<stem>.svg` otherwise) + `icons.json`, hashed |
+
+The icons layer is the ONE producer of the consumer manifest (REQ-149, design §3/§5): the adapter
+projects the mapping file it rendered to `icons.json` (`schema_major 2`, `indent=2` sorted keys) and
+records it in the entry's `artifact_hashes`, so it is published as
+`current/icons/icons.json` beside the artifacts it names. The surface is a render dimension: a
+`schema_major 2` corpus is rendered once per served surface with that surface's ink
+(`wallpaper -> on_backdrop`, `dark-glass`/`solid -> on_surface`) projected into a temporary mapping
+copy; a `schema_major 1` corpus keeps the pre-surface single render. `scripts/icon-manifest-platform-check.py`
+is the optional cross-repo proof (skips without node/an `ags-platform` checkout) that the produced
+manifest passes `ags-platform`'s gate and that every `(group, surface, state)` resolution names an
+artifact that exists.
 
 The env is an allowlist (`adapters/env.py`): exact keys (`PATH`, `HOME`, `XDG_*`, locale, TLS,
 proxy), prefixes `THEME__`, `WALLPAPER__`, `ICON_RENDERER__`, `XDG_`, and a secret blocklist

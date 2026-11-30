@@ -150,7 +150,9 @@ class EffectsEntry:
 class IconsArtifacts(TypedDict, total=False):
     """Artifact hashes for icon entries.
 
-    Keys are '<name>.svg' — variable set depending on the icon templates.
+    Keys are the published file names: ``<name>.svg`` (or
+    ``<name>@<surface>.svg`` for a multi-surface group) plus the consumer
+    manifest ``icons.json``.
     """
 
 

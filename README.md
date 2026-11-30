@@ -28,6 +28,36 @@ Global flag: `--format {json,plain,rich}` (via `cli-output`).
 
 ## Release notes
 
+**1.7.0** — per-surface icon rendering and the one `icons.json` producer
+(REQ-149 slice 6).
+
+- A `schema_major 2` icon corpus (every group declares `surface`) is rendered
+  once per served surface. The pass projects that surface's ink
+  (`wallpaper -> on_backdrop`, `dark-glass`/`solid -> on_surface`; the
+  `COLOR_FOREGROUND`/`COLOR_JOIN` declarations only) into a temporary mapping
+  copy, so a row that pins its own ink keeps the pin — that is a genuine tint.
+- Multi-surface groups publish `<stem>@<surface>.svg` per served surface, with
+  `serves` and any per-row `surface` override honored. Single-surface groups
+  keep today's bare `<stem>.svg` names byte-identically (wlogout's CSS
+  references never move), and a `schema_major 1` corpus keeps the pre-surface
+  single render, so the pinned `dotfiles-assets v1.0.0` window is unaffected.
+- `styles`/`surface_styles` are consumed as declared data: the full
+  `state x style` grid renders per surface, so a consumer selecting
+  `surface_styles[surface] else styles[0]` (or a flipped map) already has its
+  artifact and needs no re-render.
+- The icons layer is the ONE producer of the consumer manifest. `icons.json`
+  (`schemaVersion 2`, every v2 field verbatim, `indent=2` + sorted keys) is
+  written from the same mapping file the render hashed and recorded in the
+  entry's `artifact_hashes`, so it is published at `current/icons/icons.json`
+  beside the artifacts it names. No spine or app-tag write.
+- New `scripts/icon-manifest-platform-check.py` (optional cross-repo proof,
+  skips without node or an `ags-platform` checkout): gates the produced
+  manifest with `ags-platform`'s `readIconManifest`/`readIconGroup` and proves
+  every `(group, surface, state)` resolution names an artifact that exists.
+- Rollout order matters: artifact names change only when the corpus pin moves
+  to `dotfiles-assets v1.1.1`, and the bar's call sites + `ags-platform v1.4.0`
+  must move with it. Composition pins are reported, not edited here.
+
 **1.5.3** — palette/wallpaper changes cascade into icons and effects.
 
 - `reconcile`/`wallpaper set` now rebuilds the icons layer when the recorded

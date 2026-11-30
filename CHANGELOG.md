@@ -1,3 +1,36 @@
+## v1.7.0 — 2026-11-29
+
+Per-surface icon rendering and the one `icons.json` producer (REQ-149 slice 6).
+
+- A `schema_major 2` icon corpus is rendered ONCE PER SERVED SURFACE
+  (`domain/icon_corpus.py`): the `COLOR_FOREGROUND`/`COLOR_JOIN` ink declaration
+  of each group is projected to that surface's role (`wallpaper -> on_backdrop`,
+  `dark-glass`/`solid -> on_surface`) in a temporary mapping copy handed to
+  `itr`, while variant-level ink pins (genuine tints) are never re-derived.
+- Multi-surface groups publish `<stem>@<surface>.svg` per served surface (a
+  per-row `surface` override narrows the set); single-surface groups keep the
+  bare `<stem>.svg` names byte-identically, and a `schema_major 1` corpus keeps
+  the pre-surface single render.
+- `styles`/`surface_styles` are consumed as declared data. The full
+  `state x style` grid renders per surface, so a consumer's per-surface style
+  selection (including a flipped map) always has its artifact.
+- `icons.json` now has ONE producer, in the icons layer: the adapter projects
+  the same mapping file it rendered, records the manifest as an
+  `artifact_hashes` entry (so the cache verifier accepts it) and publishes it
+  at `current/icons/icons.json`. Every v2 field (`surface`, `serves`, `styles`,
+  `surface_styles`, each row's `state`/`style`/`surface`) is carried verbatim;
+  the composition's `CARRY`-tuple projection drops them and is refused by
+  `ags-platform` v1.4.0's gate.
+- `scripts/icon-manifest-platform-check.py`: optional cross-repo proof that the
+  produced manifest passes the real `ags-platform` gate and that every
+  `(group, surface, state)` resolution names an artifact that exists; skips
+  without node or a platform checkout.
+- New runtime dependency: `PyYAML` (the mapping document is derived, not just
+  hashed).
+- No corpus, platform, app or composition edit in this slice: the composition
+  pin moves to `v1.7.0` and needs `dotfiles-assets v1.1.1` /
+  `ags-platform v1.4.0` for the new artifact names to be live.
+
 ## v1.6.4 — 2026-11-19
 
 Make the requested palette format set part of the palette cache identity

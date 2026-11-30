@@ -26,6 +26,26 @@ lambda staging: ItrAdapter().render(palette_hash, templates_dir, mappings_path, 
 satisfies container forwarding automatically because ``render``'s env
 injection works identically per-call. The adapter itself never calls
 ``populate_via_staging`` — caller owns staging lifecycle and cleanup.
+
+SURFACES AND THE MANIFEST (REQ-149 slice 6). The icon corpus makes the surface
+a render dimension, so one ``itr render`` is no longer the whole job:
+
+- A ``schema_major 2`` mapping file (every group declares ``surface``) is
+  rendered ONCE PER SURFACE with that surface's ink projected into a temporary
+  mapping copy (``domain.icon_corpus.project_document``), and the artifacts are
+  then assembled under their contract names: ``<stem>@<surface>.svg`` for a
+  group that serves more than one surface, the unchanged bare ``<stem>.svg``
+  otherwise. Single-surface groups keep byte-identical names, so external
+  references (wlogout's CSS) never move.
+- The SAME mapping file is projected to ``icons.json``
+  (``domain.icon_corpus.manifest_bytes``) and written into the entry, so the
+  icons layer carries the one manifest that names its own artifacts. The
+  manifest is recorded in ``artifact_hashes`` like every SVG: a cache entry may
+  not hold an unrecorded file (``cache.match_entry_artifacts``) and the staged
+  entry is digest-verified before it is published.
+- A ``schema_major 1`` mapping file (the pinned ``dotfiles-assets v1.0.0``
+  window) keeps the pre-surface behaviour exactly: one render into the entry,
+  bare names, no manifest.
 """
 
 from __future__ import annotations
@@ -35,9 +55,13 @@ import os
 import shutil
 import stat
 import subprocess
+import tempfile
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
+
+import yaml
 
 from runtime.adapters.env import build_env
 from runtime.adapters.hashing import (
@@ -45,6 +69,12 @@ from runtime.adapters.hashing import (
     canonical_hash_dir,
     hash_file,
     icons_entry_hash,
+)
+from runtime.domain.icon_corpus import (
+    INK_TOKENS,
+    IconCorpus,
+    manifest_bytes,
+    project_document,
 )
 from runtime.domain.models import IconsArtifacts, IconsEntry
 from runtime.ports.icon_renderer import IIconRenderer
@@ -54,6 +84,9 @@ if HASH_ALGORITHM != "sha256":  # pragma: no cover
     raise AssertionError(f"HASH_ALGORITHM must be sha256, got {HASH_ALGORITHM}")
 
 _EMPTY_DIR_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+#: The consumer manifest file name inside the icons entry (``current/icons``).
+_MANIFEST_NAME = "icons.json"
 
 
 def _validate_itr_bin(itr_bin: str | None) -> str | None:
@@ -403,31 +436,239 @@ class ItrAdapter(IIconRenderer):
                 f"cannot stat palette colors.yaml {colors_yaml_path}: {exc}"
             ) from exc
 
-        # 7. Build env with literal double-underscore keys (AD-7)
-        # `ICON_RENDERER__TEMPLATES__DIR` is the contract's required key for the
-        # render corpus (contracts v0.2.0): pinning it to the SAME dir hashed
-        # into the entry hash above makes `itr` render from exactly the corpus
-        # `ih` covers, instead of whatever its own settings chain resolves.
+        # 7-9. Render. A schema_major 2 corpus renders once per surface with
+        # that surface's ink projected into a temporary mapping copy, then the
+        # artifacts are assembled under their contract names and the consumer
+        # manifest is written beside them. A pre-surface corpus (the pinned
+        # assets v1.0.0 window) keeps the single render into output_dir.
+        document = self._load_corpus_document(effective_mappings)
+        corpus = IconCorpus.from_document(document) if document is not None else None
+        if corpus is None:
+            try:
+                mappings_arg = str(effective_mappings) if effective_mappings.is_file() else None
+            except OSError:
+                mappings_arg = None
+            self._invoke(
+                mappings_arg=mappings_arg,
+                output_dir=output_dir,
+                colors_yaml_path=colors_yaml_path,
+                templates_dir=effective_templates,
+            )
+        else:
+            self._render_surfaces(
+                corpus=corpus,
+                document=document,
+                output_dir=output_dir,
+                colors_yaml_path=colors_yaml_path,
+                templates_dir=effective_templates,
+                mappings_dir=effective_mappings.parent,
+            )
+
+        # 10. Verify SVG artifacts exist (recursive, case-insensitive)
+        try:
+            all_files = [p for p in output_dir.rglob("*") if p.is_file()]
+        except OSError as exc:
+            raise RuntimeError(f"cannot list itr output_dir {output_dir}: {exc}") from exc
+        svg_files = [p for p in all_files if p.suffix.lower() == ".svg"]
+        if not svg_files:
+            raise RuntimeError(
+                f"itr did not write expected SVG artifacts: {output_dir} "
+                f"(found {len(all_files)} files, 0 svg)"
+            )
+
+        # 11. Compute artifact hashes
+        basename_counts: dict[str, int] = {}
+        for p in svg_files:
+            basename_counts[p.name] = basename_counts.get(p.name, 0) + 1
+
+        artifact_hashes: dict[str, str] = {}
+        try:
+            for p in svg_files:
+                h = hash_file(p)
+                if basename_counts[p.name] == 1:
+                    key = p.name
+                else:
+                    try:
+                        key = p.relative_to(output_dir).as_posix()
+                    except ValueError as exc:
+                        raise RuntimeError(
+                            f"artifact outside output_dir (symlink escape): {p} not in {output_dir}"
+                        ) from exc
+                if key in artifact_hashes:
+                    key = f"{key}:{h[:8]}"
+                artifact_hashes[key] = h
+            # The manifest names the artifacts above, so it is an artifact of
+            # this entry too: a cache entry may not hold an unrecorded file
+            # (cache.match_entry_artifacts) and the staged entry is verified
+            # before publication.
+            manifest_path = output_dir / _MANIFEST_NAME
+            if manifest_path.is_file():
+                artifact_hashes[_MANIFEST_NAME] = hash_file(manifest_path)
+        except (FileNotFoundError, PermissionError, IsADirectoryError, OSError) as exc:
+            raise RuntimeError(f"cannot hash itr artifacts in {output_dir}: {exc}") from exc
+        except ValueError as exc:
+            if "outside output_dir" in str(exc):
+                raise
+            raise RuntimeError(f"cannot hash itr artifacts in {output_dir}: {exc}") from exc
+
+        for k, v in artifact_hashes.items():
+            if len(v) != 64 or not all(c in "0123456789abcdef" for c in v.lower()):
+                raise RuntimeError(f"artifact hash for {k} is not 64-char hex: {v!r}")
+
+        generated_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+        return IconsEntry(
+            hash_algorithm=HASH_ALGORITHM,
+            kind="icons",
+            entry_hash=ih,
+            source_palette_hash=palette_hash,
+            input_templates_hash=templates_hash,
+            input_mappings_hash=mappings_hash,
+            artifact_hashes=cast(IconsArtifacts, artifact_hashes),
+            generated_at=generated_at,
+        )
+
+    # ------------------------------------------------------------------ #
+    # Surface render + manifest (REQ-149 slice 6)
+    # ------------------------------------------------------------------ #
+
+    def _load_corpus_document(self, mappings: Path) -> dict[str, Any] | None:
+        """Parse the mapping FILE into a group map; ``None`` for a dir/discovery.
+
+        A file that cannot be parsed fails loud: the runtime now derives the
+        artifact names and the manifest from this document, so a half-read
+        corpus would publish a manifest that disagrees with the SVGs.
+        """
+        try:
+            if not mappings.is_file():
+                return None
+        except OSError:
+            return None
+        try:
+            text = mappings.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise RuntimeError(f"cannot read icon mappings {mappings}: {exc}") from exc
+        try:
+            document = yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            raise RuntimeError(f"cannot parse icon mappings {mappings}: {exc}") from exc
+        if not isinstance(document, Mapping):
+            raise RuntimeError(
+                f"icon mappings {mappings} is not a group map (got {type(document).__name__})"
+            )
+        return dict(document)
+
+    @staticmethod
+    def _default_ink_tokens(mappings_dir: Path) -> tuple[str, ...]:
+        """The ink tokens the group-independent defaults declare.
+
+        They are inherited by every group, so the per-surface projection must
+        write them at group level to override the default. A missing/unreadable
+        ``defaults.yaml`` falls back to every ink token: declaring an unused
+        token is legal in the corpus, while a missing surface ink is not.
+        """
+        defaults_path = mappings_dir / "defaults.yaml"
+        try:
+            if not defaults_path.is_file():
+                return INK_TOKENS
+            document = yaml.safe_load(defaults_path.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError):
+            return INK_TOKENS
+        defaults = document.get("defaults") if isinstance(document, Mapping) else None
+        if not isinstance(defaults, Mapping):
+            return INK_TOKENS
+        return tuple(token for token in INK_TOKENS if token in defaults)
+
+    def _render_surfaces(
+        self,
+        *,
+        corpus: IconCorpus,
+        document: Mapping[str, Any],
+        output_dir: Path,
+        colors_yaml_path: Path,
+        templates_dir: Path,
+        mappings_dir: Path,
+    ) -> None:
+        """Render the corpus once per served surface, then assemble the entry.
+
+        Each pass reads a temporary mapping copy whose group-level ink tokens
+        resolve to that surface's role; variant ink pins are left alone (they
+        are genuine tints). Assembly names every claimed artifact from the
+        corpus itself, so a missing render is a loud failure, never a silently
+        blank widget.
+        """
+        surfaces = corpus.surfaces()
+        if not surfaces:
+            raise RuntimeError("icon corpus declares no surface to render")
+        inherited = self._default_ink_tokens(mappings_dir)
+        claimed = corpus.claimed_artifacts()
+        scratch = Path(tempfile.mkdtemp(prefix=".itr-surfaces-", dir=output_dir.parent))
+        try:
+            rendered: dict[str, Path] = {}
+            for surface in surfaces:
+                surface_root = scratch / surface
+                surface_root.mkdir(parents=True)
+                mappings_copy = surface_root / "icons.yaml"
+                projected = project_document(document, surface, default_ink_tokens=inherited)
+                mappings_copy.write_text(
+                    yaml.safe_dump(projected, sort_keys=False, allow_unicode=True),
+                    encoding="utf-8",
+                )
+                surface_out = surface_root / "out"
+                surface_out.mkdir()
+                self._invoke(
+                    mappings_arg=str(mappings_copy),
+                    output_dir=surface_out,
+                    colors_yaml_path=colors_yaml_path,
+                    templates_dir=templates_dir,
+                )
+                rendered[surface] = surface_out
+
+            for artifact, (group_name, variant_name, surface) in sorted(claimed.items()):
+                variant = next(
+                    row for row in corpus.groups[group_name].variants if row.name == variant_name
+                )
+                source = rendered[surface] / variant.output
+                if not source.is_file():
+                    raise RuntimeError(
+                        f"itr did not render {group_name}/{variant_name} for surface "
+                        f"{surface!r}: expected {source}"
+                    )
+                (output_dir / artifact).write_bytes(source.read_bytes())
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+        (output_dir / _MANIFEST_NAME).write_bytes(manifest_bytes(document))
+
+    def _invoke(
+        self,
+        *,
+        mappings_arg: str | None,
+        output_dir: Path,
+        colors_yaml_path: Path,
+        templates_dir: Path,
+    ) -> None:
+        """Run one ``itr render`` pass with the env overrides of AD-7.
+
+        ``ICON_RENDERER__TEMPLATES__DIR`` is the contract's required key for the
+        render corpus (contracts v0.2.0): pinning it to the SAME dir hashed into
+        the entry hash makes ``itr`` render from exactly the corpus the entry
+        covers, instead of whatever its own settings chain resolves.
+        """
         env = build_env(
             {
                 "ICON_RENDERER__OUTPUT__OUTPUT_DIR": str(output_dir),
                 "ICON_RENDERER__COLOR_SCHEME__PATH": str(colors_yaml_path),
-                "ICON_RENDERER__TEMPLATES__DIR": str(effective_templates),
+                "ICON_RENDERER__TEMPLATES__DIR": str(templates_dir),
             }
         )
 
-        # 8. Build args — intentionally NO -o/--output flag, NO --color-scheme flag
+        # Intentionally NO -o/--output flag, NO --color-scheme flag.
         bin_name = self._itr_bin or "itr"
         args = [bin_name, "render"]
-        # If mappings is a file (icons.yaml), pass as positional yaml arg for real itr
-        # Dir case uses discovery via env/templates; unit tests mock ignores extra args
-        try:
-            if effective_mappings.is_file():
-                args.append(str(effective_mappings))
-        except OSError:
-            pass
+        if mappings_arg is not None:
+            args.append(mappings_arg)
 
-        # 9. Run subprocess with timeout
         try:
             result = subprocess.run(
                 args,
@@ -492,60 +733,3 @@ class ItrAdapter(IIconRenderer):
             raise RuntimeError(
                 f"itr render failed (exit {result.returncode}): {stderr} stdout:{stdout}"
             )
-
-        # 10. Verify SVG artifacts exist (recursive, case-insensitive)
-        try:
-            all_files = [p for p in output_dir.rglob("*") if p.is_file()]
-        except OSError as exc:
-            raise RuntimeError(f"cannot list itr output_dir {output_dir}: {exc}") from exc
-        svg_files = [p for p in all_files if p.suffix.lower() == ".svg"]
-        if not svg_files:
-            raise RuntimeError(
-                f"itr did not write expected SVG artifacts: {output_dir} "
-                f"(found {len(all_files)} files, 0 svg)"
-            )
-
-        # 11. Compute artifact hashes
-        basename_counts: dict[str, int] = {}
-        for p in svg_files:
-            basename_counts[p.name] = basename_counts.get(p.name, 0) + 1
-
-        artifact_hashes: dict[str, str] = {}
-        try:
-            for p in svg_files:
-                h = hash_file(p)
-                if basename_counts[p.name] == 1:
-                    key = p.name
-                else:
-                    try:
-                        key = p.relative_to(output_dir).as_posix()
-                    except ValueError as exc:
-                        raise RuntimeError(
-                            f"artifact outside output_dir (symlink escape): {p} not in {output_dir}"
-                        ) from exc
-                if key in artifact_hashes:
-                    key = f"{key}:{h[:8]}"
-                artifact_hashes[key] = h
-        except (FileNotFoundError, PermissionError, IsADirectoryError, OSError) as exc:
-            raise RuntimeError(f"cannot hash itr artifacts in {output_dir}: {exc}") from exc
-        except ValueError as exc:
-            if "outside output_dir" in str(exc):
-                raise
-            raise RuntimeError(f"cannot hash itr artifacts in {output_dir}: {exc}") from exc
-
-        for k, v in artifact_hashes.items():
-            if len(v) != 64 or not all(c in "0123456789abcdef" for c in v.lower()):
-                raise RuntimeError(f"artifact hash for {k} is not 64-char hex: {v!r}")
-
-        generated_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-
-        return IconsEntry(
-            hash_algorithm=HASH_ALGORITHM,
-            kind="icons",
-            entry_hash=ih,
-            source_palette_hash=palette_hash,
-            input_templates_hash=templates_hash,
-            input_mappings_hash=mappings_hash,
-            artifact_hashes=cast(IconsArtifacts, artifact_hashes),
-            generated_at=generated_at,
-        )
