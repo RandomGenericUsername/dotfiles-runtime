@@ -5,7 +5,7 @@ generations are accepted:
 
 * **v1** (``schema_major = 1``): the frozen flat groups ``shape``,
   ``surface``, ``ink``, ``type``, ``rhythm`` and ``layout``.
-* **v2** (``schemaVersion = 2``): the ``contracts v0.9.0`` appearance model with
+* **v2** (``schemaVersion = 2``): the ``contracts v0.14.0`` appearance model with
   nested ``[groups.surface.<role>]`` / ``[groups.state.<state>]`` /
   ``[groups.type]`` / ``[groups.ink]`` / ``[groups.layout.<app>]`` and optional
   ``[mode.dark]`` / ``[mode.light]`` complete same-shape overrides. v2
@@ -372,7 +372,7 @@ def _leaves(value: Any, prefix: str) -> list[tuple[str, Any]]:
 
 
 def _css_v2_value(path: str, value: Any) -> str:
-    """Render one v2 token in its CSS position (contracts v0.12.0 unit rule)."""
+    """Render one v2 token in its CSS position (contracts v0.14.0 unit rule)."""
     if isinstance(value, bool):
         return str(value).lower()
     if isinstance(value, (int, float)):

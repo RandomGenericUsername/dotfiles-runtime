@@ -3,6 +3,8 @@
 The fixtures under ``tests/fixtures/skins-v2`` are byte-identical copies of
 ``dotfiles-assets v0.19.0`` ``skins/manifests/{glass,flat,paper,terminal}.toml``
 and all eight ``skins/templates/*.gtk.css.j2`` targets, including wlogout.
+``terminal-host-overlay.toml`` is a byte-copy of the dotfiles-assets v1.2.0
+``terminal-host.toml``, the real manifest that authors ``surface.overlay``.
 They are copied so the suite is hermetic; the same files are expanded directly
 from the sibling assets checkout in the ticket evidence.
 """
@@ -292,6 +294,78 @@ def test_invalid_v2_manifest_fails_closed(
     with pytest.raises(ValueError):
         SkinExpander().expand("glass", manifest_path, _TEMPLATES, tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+def test_real_overlay_manifest_validates_through_the_seed_validator(
+    tmp_path: Path,
+) -> None:
+    """The real dotfiles-assets v1.2.0 overlay manifest must seed.
+
+    ``terminal-host-overlay.toml`` is a byte-copy of
+    ``$XDG_DATA_HOME/dotfiles/skins/manifests/terminal-host.toml``
+    (sha256 ``c99a6c63…``), which authors ``[groups.surface.overlay]``. The
+    seed validates through ``appearance_manifest_validator``; this regression
+    pins the contracts v0.14.0 additive role.
+    """
+    manifest_path = _MANIFESTS / "terminal-host-overlay.toml"
+    manifest = load_skin_manifest(manifest_path)
+    assert manifest_schema_version(manifest, manifest_path) == 2
+    validate_v2_manifest(manifest, "terminal-host", manifest_path)
+
+    tokens = resolve_v2_token_document(manifest, "dark")
+    appearance_json_validator()(tokens)
+    assert tokens["surface"]["overlay"] == {  # type: ignore[index]
+        "bg": "@surface",
+        "border": "alpha(@on_surface, 0.22)",
+        "border-width": 1,
+        "radius": 0,
+        "padding": 14,
+        "shadow": "none",
+        "blur": "none",
+    }
+
+    work = _entry_dir(tmp_path, manifest_path)
+    entry = SkinExpander().expand(
+        "terminal-host", manifest_path, _TEMPLATES, work
+    )
+    assert entry.input_manifest_hash == hash_file(manifest_path)
+    skin_doc = json.loads((work / "skin.json").read_text(encoding="utf-8"))
+    appearance_json_validator()(skin_doc)
+    assert skin_doc["surface"]["overlay"]["padding"] == 14  # type: ignore[index]
+
+
+def test_unknown_surface_role_still_fails_closed(tmp_path: Path) -> None:
+    manifest_path = _MANIFESTS / "terminal-host-overlay.toml"
+    manifest = copy.deepcopy(load_skin_manifest(manifest_path))
+    manifest["groups"]["surface"]["overly"] = {  # type: ignore[index]
+        "bg": "@surface"
+    }
+    broken = tmp_path / "terminal-host.json"
+    broken.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="must not contain"):
+        validate_v2_manifest(manifest, "terminal-host", broken)
+    with pytest.raises(ValueError):
+        SkinExpander().expand(
+            "terminal-host", broken, _TEMPLATES, tmp_path / "out"
+        )
+    assert not (tmp_path / "out").exists()
+
+
+def test_non_overlay_manifest_still_resolves(tmp_path: Path) -> None:
+    manifest_path = _MANIFESTS / "terminal.toml"
+    manifest = load_skin_manifest(manifest_path)
+    validate_v2_manifest(manifest, "terminal", manifest_path)
+
+    tokens = resolve_v2_token_document(manifest, "dark")
+    appearance_json_validator()(tokens)
+    assert "overlay" not in tokens["surface"]  # type: ignore[operator]
+
+    work = _entry_dir(tmp_path, manifest_path)
+    SkinExpander().expand("terminal", manifest_path, _TEMPLATES, work)
+    skin_doc = json.loads((work / "skin.json").read_text(encoding="utf-8"))
+    appearance_json_validator()(skin_doc)
+    assert "overlay" not in skin_doc["surface"]
 
 
 def test_v2_placeholder_errors_fail_closed() -> None:

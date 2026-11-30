@@ -1,4 +1,4 @@
-"""Compose the one v2 appearance generation (contracts v0.12.0).
+"""Compose the one v2 appearance generation (contracts v0.14.0).
 
 The runtime keeps two independent content-addressed caches — palettes and
 skins — and publishes their composition as one immutable generation::
