@@ -44,7 +44,7 @@
 
 ## Bugs
 
-- [BUG-024-defaults-render-merge](./BUG-024-defaults-render-merge/ticket.md) — Converge fails when a template token is declared only in the icon vocabulary defaults | `in-progress` | severity: high | worktree: .worktrees/BUG-024/ | branch: ticket/BUG-024-defaults-render-merge
+- [BUG-024-defaults-render-merge](./BUG-024-defaults-render-merge/ticket.md) — Converge fails when a template token is declared only in the icon vocabulary defaults | `done` | tag: v1.7.3 | severity: high | worktree: .worktrees/BUG-024/ | branch: ticket/BUG-024-defaults-render-merge
 - [BUG-023-overlay-surface-role](./BUG-023-overlay-surface-role/ticket.md) — Seed refuses every generation because the vendored appearance schema predates `surface.overlay` | `done` | tag: v1.7.2 | severity: high | worktree: .worktrees/BUG-023/ | branch: ticket/BUG-023-overlay-surface-role
 - [BUG-021-renderer-version-cache-identity](./BUG-021-renderer-version-cache-identity/ticket.md) — Renderer version is absent from skin/appearance/generation identity, so a conf renderer fix keeps the old cached kitty.conf | `done` | severity: high | worktree: .worktrees/BUG-021/ | branch: ticket/BUG-021-renderer-version-cache-identity | tag: v1.5.2
 - [BUG-022-palette-cascade-icons-effects](./BUG-022-palette-cascade-icons-effects/ticket.md) — Wallpaper set keeps stale icons/effects cache entries when a new palette or wallpaper changes their inputs | `done` | severity: high | worktree: .worktrees/BUG-022/ | branch: ticket/BUG-022-palette-cascade-icons-effects | tag: v1.5.3

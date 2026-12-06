@@ -2,7 +2,7 @@
 id: BUG-024
 title: "Converge fails when a template token is declared only in the icon vocabulary defaults"
 kind: bug
-status: in-progress
+status: done
 lane: 2
 severity: high
 links:
@@ -82,3 +82,43 @@ mapping file together with its sibling `defaults.yaml`
 (`hashing.icon_mappings_hash`). Regression coverage: domain projection
 precedence, adapter entry-key inclusion, manifest immutability, and a real
 `itr` render of a defaults-only token.
+
+## Outcome (2026-12-05)
+
+**Worktree:** `.worktrees/BUG-024/`
+**Branch:** `ticket/BUG-024-defaults-render-merge`
+**Commits:** `bd1ecc4` (ticket + INDEX plan), `9310dce` (defaults merge +
+hash + tests + 1.7.3 metadata), this ticket-close commit.
+**Tag:** `v1.7.3` (annotated) after green gates.
+
+### Delivered
+
+| Path | What changed |
+| --- | --- |
+| `src/runtime/domain/icon_corpus.py` | `project_document(..., defaults=...)` merges the vocabulary under group pins (`defaults < group < variant`); variant maps verbatim; surface ink forcing unchanged |
+| `src/runtime/adapters/itr_adapter.py` | reads `defaults.yaml`, passes it into the projection, and hashes a mapping file via `icon_mappings_hash`; legacy pre-surface path unchanged |
+| `src/runtime/adapters/hashing.py` | new `icon_mappings_hash`: dir -> `canonical_hash_dir`; file -> `sha256("icons.mappings.v1\n" + mapping + "\x00" + defaults)`; no sibling defaults keeps the legacy file hash |
+| `src/runtime/application/derive.py` | `ensure_icons` / `expected_icons_hash` hash through `icon_mappings_hash` |
+| `src/runtime/adapters/invalidation.py` | recompute uses `icon_mappings_hash`, so a defaults edit is stale icons input |
+| `tests/unit/test_icon_corpus.py` | defaults fill an unpinned token; group and variant pins win; manifest bytes unchanged |
+| `tests/unit/test_itr_adapter_surfaces.py` | strict in-process renderer (no defaults merge, like real itr); defaults-only token renders; group pin wins; entry key changes on defaults edit; manifest unchanged |
+| `tests/unit/test_hashing.py` | key combines file + defaults; defaults edit invalidates; no-defaults + dir parity |
+| `tests/unit/test_invalidation_query_adapter.py` | defaults edit stales `icons` only |
+| `tests/integration/test_itr_surface_render_integration.py` | real `itr` renders a `COLOR_BACKGROUND` token declared only in defaults |
+| `pyproject.toml` / `uv.lock` / `src/runtime/__init__.py` | `1.7.3` |
+| `CHANGELOG.md` / `README.md` | `1.7.3` notes |
+
+### Verification
+
+| Claim | Command | Result |
+| --- | --- | --- |
+| Full gate set | `make gates` | PASS — `2691 passed, 3 skipped, 13 deselected`; contracts-check `58 passed, 1 skipped`; lint/lock/docs clean |
+| Workflow parity | `make ci-gates-parity` | PASS |
+| Real itr defaults-only render | `uv run pytest -q tests/integration/test_itr_surface_render_integration.py -k token_declared_only_in_defaults` | `1 passed, 1 deselected` |
+| Live before (pre-fix) | projected live `wifi` group + real `itr render` | exit 1 — `Placeholder '{{COLOR_BACKGROUND}}' has no entry in color_mappings` |
+| Live after (fix) | same projection with `defaults=` + real `itr render` | exit 0 — 8 SVGs, 0 unsubstituted, all 8 carry the background role |
+| Fast suite | `make test` | `2691 passed, 3 skipped, 13 deselected` |
+
+### Pin
+
+`dotfiles-v3` composition: `{name: dotfiles-runtime, repo: …, tag: v1.7.3}`.
