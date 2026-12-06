@@ -42,7 +42,7 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 
 from runtime.adapters.cache import cache_entry_path
-from runtime.adapters.hashing import canonical_hash_dir, hash_file
+from runtime.adapters.hashing import canonical_hash_dir, hash_file, icon_mappings_hash
 from runtime.domain.invalidation import (
     DerivationLayer,
     close_stale_set,
@@ -100,17 +100,16 @@ def _hash_file_input(path: Path | None, what: str) -> str | None:
 def _hash_path_input(path: Path | None, what: str) -> str | None:
     """Hash a polymorphic spine input (icon mappings: file OR dir).
 
-    Canonicalization mirrors ``application/derive.py::_hash_path_input``
+    Canonicalization mirrors ``application/derive.py::_hash_icon_mappings_input``
     (never imported: layering) — dir -> ``canonical_hash_dir``, file ->
-    ``hash_file``.
+    ``icon_mappings_hash`` (the mapping file plus its sibling
+    ``defaults.yaml`` vocabulary).
     """
     if path is None:
         return None
     try:
-        if path.is_dir():
-            return canonical_hash_dir(path)
-        if path.is_file():
-            return hash_file(path)
+        if path.is_dir() or path.is_file():
+            return icon_mappings_hash(path)
     except OSError as exc:
         raise RuntimeError(f"cannot hash {what} path {path}: {exc}") from exc
     raise RuntimeError(f"{what} path is neither a dir nor a file: {path}")

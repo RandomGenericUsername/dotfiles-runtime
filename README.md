@@ -28,6 +28,15 @@ Global flag: `--format {json,plain,rich}` (via `cli-output`).
 
 ## Release notes
 
+**1.7.3** — render the icon vocabulary defaults per surface (`BUG-024`).
+
+- The per-surface projection now merges `icons/mappings/defaults.yaml` under
+  group/variant pins (`defaults < group < variant`), so a template token
+  declared only in defaults reaches `itr` instead of failing the converge.
+- `defaults.yaml` is part of the icons input hash, so a vocabulary edit
+  invalidates the icons entry. The manifest and the authored corpus remain
+  the render/hash source; the legacy pre-surface path is unchanged.
+
 **1.7.2** — consume contracts v0.14.0 (`surface.overlay`).
 
 - The vendored/embedded `appearance-manifest` and `appearance-json` schemas

@@ -36,7 +36,11 @@ a render dimension, so one ``itr render`` is no longer the whole job:
   then assembled under their contract names: ``<stem>@<surface>.svg`` for a
   group that serves more than one surface, the unchanged bare ``<stem>.svg``
   otherwise. Single-surface groups keep byte-identical names, so external
-  references (wlogout's CSS) never move.
+  references (wlogout's CSS) never move. The projection also carries the
+  sibling ``defaults.yaml`` vocabulary (``defaults < group < variant``), so a
+  template token declared only as a vocabulary default still reaches ``itr``.
+- ``defaults.yaml`` participates in the icons entry hash
+  (``hashing.icon_mappings_hash``), so editing the vocabulary re-renders.
 - The SAME mapping file is projected to ``icons.json``
   (``domain.icon_corpus.manifest_bytes``) and written into the entry, so the
   icons layer carries the one manifest that names its own artifacts. The
@@ -69,6 +73,7 @@ from runtime.adapters.hashing import (
     HASH_ALGORITHM,
     canonical_hash_dir,
     hash_file,
+    icon_mappings_hash,
     icons_entry_hash,
 )
 from runtime.domain.icon_corpus import (
@@ -380,7 +385,7 @@ class ItrAdapter(IIconRenderer):
                         raise
                     raise RuntimeError(f"cannot stat mappings {effective_mappings}: {exc}") from exc
                 try:
-                    mappings_hash = hash_file(effective_mappings)
+                    mappings_hash = icon_mappings_hash(effective_mappings)
                 except (PermissionError, OSError) as exc:
                     raise RuntimeError(f"cannot hash mappings {effective_mappings}: {exc}") from exc
             else:
@@ -581,25 +586,26 @@ class ItrAdapter(IIconRenderer):
         return load_corpus_document(mappings)
 
     @staticmethod
-    def _default_ink_tokens(mappings_dir: Path) -> tuple[str, ...]:
-        """The ink tokens the group-independent defaults declare.
+    def _load_vocabulary_defaults(mappings_dir: Path) -> dict[str, Any]:
+        """The group-independent vocabulary defaults beside the mapping file.
 
-        They are inherited by every group, so the per-surface projection must
-        write them at group level to override the default. A missing/unreadable
-        ``defaults.yaml`` falls back to every ink token: declaring an unused
-        token is legal in the corpus, while a missing surface ink is not.
+        ``defaults.yaml`` is a render input: a template token may be declared
+        only there. The per-surface projection merges this map under the group
+        pins (``defaults < group < variant``). A missing/unreadable
+        ``defaults.yaml`` yields an empty map; the ink forcing below still
+        covers a corpus that declares no vocabulary at all.
         """
         defaults_path = mappings_dir / "defaults.yaml"
         try:
             if not defaults_path.is_file():
-                return INK_TOKENS
+                return {}
             document = yaml.safe_load(defaults_path.read_text(encoding="utf-8"))
         except (OSError, yaml.YAMLError):
-            return INK_TOKENS
+            return {}
         defaults = document.get("defaults") if isinstance(document, Mapping) else None
         if not isinstance(defaults, Mapping):
-            return INK_TOKENS
-        return tuple(token for token in INK_TOKENS if token in defaults)
+            return {}
+        return dict(defaults)
 
     def _render_surfaces(
         self,
@@ -622,7 +628,10 @@ class ItrAdapter(IIconRenderer):
         surfaces = corpus.surfaces()
         if not surfaces:
             raise RuntimeError("icon corpus declares no surface to render")
-        inherited = self._default_ink_tokens(mappings_dir)
+        vocabulary_defaults = self._load_vocabulary_defaults(mappings_dir)
+        inherited = tuple(
+            token for token in INK_TOKENS if token in vocabulary_defaults
+        )
         claimed = corpus.claimed_artifacts()
         scratch = Path(tempfile.mkdtemp(prefix=".itr-surfaces-", dir=output_dir.parent))
         try:
@@ -631,7 +640,12 @@ class ItrAdapter(IIconRenderer):
                 surface_root = scratch / surface
                 surface_root.mkdir(parents=True)
                 mappings_copy = surface_root / "icons.yaml"
-                projected = project_document(document, surface, default_ink_tokens=inherited)
+                projected = project_document(
+                    document,
+                    surface,
+                    default_ink_tokens=inherited,
+                    defaults=vocabulary_defaults,
+                )
                 mappings_copy.write_text(
                     yaml.safe_dump(projected, sort_keys=False, allow_unicode=True),
                     encoding="utf-8",

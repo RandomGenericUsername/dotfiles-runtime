@@ -9,6 +9,11 @@ Implements shared-data-contract Derivation-input hashing:
 
 template_set_hash / templates_hash = canonical_hash_dir(sorted relpath:sha)
 catalog_hash = hash_file (single file).
+mappings_hash = icon_mappings_hash: a mappings dir via canonical_hash_dir, or
+                the mapping file combined with its sibling defaults.yaml
+                (``sha256("icons.mappings.v1\\n" + mapping_hash + "\\x00" +
+                defaults_hash)``) so a vocabulary-defaults edit invalidates the
+                icons entry too.
 
 Determinism contract (FR-8, Story 1.4):
   The palette producer must be deterministic: the same wallpaper + template set
@@ -177,6 +182,37 @@ def hash_file(path: Path) -> str:
 def canonical_hash_file(path: Path) -> str:
     """Alias to :func:`hash_file` for single-file catalogs/mappings."""
     return hash_file(path)
+
+
+def icon_mappings_hash(mappings: Path) -> str:
+    """Hash the icon-mappings derivation input, vocabulary defaults included.
+
+    The icon corpus is a mapping FILE plus a sibling vocabulary
+    ``defaults.yaml``. The defaults are a render input (they supply tokens a
+    group/variant does not pin), so they are part of the icons cache key:
+
+    - a directory hashes with :func:`canonical_hash_dir`, which already covers
+      every file inside it (``icons.yaml`` and ``defaults.yaml`` alike);
+    - a mapping file hashes with :func:`hash_file` and, when the sibling
+      ``defaults.yaml`` exists, both digests are combined as
+      ``sha256("icons.mappings.v1\\n" + mapping_hash + "\\x00" + defaults_hash)``.
+
+    A mapping file with no sibling ``defaults.yaml`` keeps the legacy
+    ``hash_file`` value, so a pre-defaults corpus is not needlessly re-rendered
+    by this runtime release. Raises the same file-system errors as
+    :func:`hash_file`/:func:`canonical_hash_dir` for an unusable path.
+    """
+    if mappings.is_dir():
+        return canonical_hash_dir(mappings)
+    if not mappings.is_file():
+        raise FileNotFoundError(mappings)
+    mapping_hash = hash_file(mappings)
+    defaults = mappings.parent / "defaults.yaml"
+    if not defaults.is_file():
+        return mapping_hash
+    defaults_hash = hash_file(defaults)
+    material = f"icons.mappings.v1\n{mapping_hash}\x00{defaults_hash}"
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
 def canonical_hash_dir(root: Path) -> str:

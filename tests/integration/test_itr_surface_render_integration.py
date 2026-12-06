@@ -28,7 +28,12 @@ from pathlib import Path
 import pytest
 from conftest import resolve_icon_templates_dir
 
-from runtime.adapters.hashing import canonical_hash_dir, hash_file, icons_entry_hash
+from runtime.adapters.hashing import (
+    canonical_hash_dir,
+    hash_file,
+    icon_mappings_hash,
+    icons_entry_hash,
+)
 from runtime.adapters.itr_adapter import ItrAdapter
 from runtime.domain.icon_corpus import manifest_bytes
 
@@ -100,6 +105,82 @@ def _itr_bin() -> str | None:
         candidate = Path(explicit).expanduser()
         return str(candidate) if candidate.is_file() else None
     return shutil.which("itr")
+
+
+def test_real_itr_renders_a_token_declared_only_in_defaults(tmp_path: Path) -> None:
+    """BUG-024: the projected copy must carry the vocabulary defaults.
+
+    Before the fix the adapter handed ``itr`` only group/variant
+    ``color_mappings``, so a template using ``COLOR_BACKGROUND`` failed closed
+    with ``Placeholder '{{COLOR_BACKGROUND}}' has no entry in color_mappings``.
+    """
+    itr_bin = _itr_bin()
+    if itr_bin is None:
+        pytest.skip("itr not found: set ITR_BIN or put the pinned itr on PATH")
+
+    palette_hash = "c" * 64
+    palette_entry = tmp_path / "state" / "cache" / "palettes" / palette_hash
+    palette_entry.mkdir(parents=True, exist_ok=True)
+    (palette_entry / "colors.yaml").write_text(
+        "mode: \"dark\"\n"
+        f'on_backdrop: "{ON_BACKDROP}"\n'
+        f'on_surface: "{ON_SURFACE}"\n'
+        'surface: "#1a1b1c"\n',
+        encoding="utf-8",
+    )
+
+    templates_dir = tmp_path / "icon-templates"
+    (templates_dir / "badge").mkdir(parents=True)
+    (templates_dir / "badge" / "icon.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<path stroke="{{COLOR_FOREGROUND}}"/>'
+        '<rect fill="{{COLOR_BACKGROUND}}"/>'
+        "</svg>\n",
+        encoding="utf-8",
+    )
+
+    mappings_dir = tmp_path / "icon-mappings"
+    mappings_dir.mkdir()
+    mappings_path = mappings_dir / "icons.yaml"
+    mappings_path.write_text(
+        "badge:\n"
+        "  surface: wallpaper\n"
+        "  serves:\n"
+        "    - wallpaper\n"
+        "    - dark-glass\n"
+        "  color_mappings: {}\n"
+        "  variants:\n"
+        "    - name: badge\n"
+        "      template: badge/icon.svg\n"
+        "      output: badge.svg\n",
+        encoding="utf-8",
+    )
+    (mappings_dir / "defaults.yaml").write_text(
+        "defaults:\n"
+        "  COLOR_FOREGROUND: on_surface\n"
+        "  COLOR_BACKGROUND: surface\n",
+        encoding="utf-8",
+    )
+
+    ih = icons_entry_hash(
+        palette_hash, canonical_hash_dir(templates_dir), icon_mappings_hash(mappings_path)
+    )
+    output_dir = tmp_path / "state" / "cache" / "icons" / ih
+
+    adapter = ItrAdapter(
+        itr_bin=itr_bin,
+        templates_dir=templates_dir,
+        mappings_path=mappings_path,
+        palette_cache_dir=palette_entry,
+    )
+    adapter.render(palette_hash, templates_dir, mappings_path, output_dir)
+
+    wallpaper = (output_dir / "badge@wallpaper.svg").read_text()
+    dark_glass = (output_dir / "badge@dark-glass.svg").read_text()
+    assert "{{" not in wallpaper and "{{" not in dark_glass
+    assert ON_BACKDROP in wallpaper and ON_SURFACE not in wallpaper
+    assert ON_SURFACE in dark_glass and ON_BACKDROP not in dark_glass
+    assert "#1a1b1c" in wallpaper and "#1a1b1c" in dark_glass
 
 
 def test_itr_renders_the_bluetooth_group_per_surface(tmp_path: Path) -> None:

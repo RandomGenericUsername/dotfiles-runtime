@@ -292,13 +292,20 @@ def project_document(
     surface: str,
     *,
     default_ink_tokens: Sequence[str] = (),
+    defaults: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """A copy of ``document`` whose group ink resolves to ``surface``'s ink.
+    """A copy of ``document`` ready for one surface render pass.
 
-    Every group that declares (or, through ``default_ink_tokens``, inherits) an
-    :data:`INK_TOKENS` entry gets that entry set to :data:`SURFACE_INK` for
-    ``surface`` at group level. Variant-level maps are left untouched: a
-    per-variant ink pin is a genuine tint and is never re-derived.
+    The vocabulary ``defaults`` (``icons/mappings/defaults.yaml`` ``defaults:``
+    map) fill every ``color_mappings`` key a group did not pin, with precedence
+    ``defaults < group < variant``: a group pin always wins and variant maps are
+    copied verbatim, so a per-variant override remains the highest priority.
+
+    Every group that declares (or, through ``default_ink_tokens``/``defaults``,
+    inherits) an :data:`INK_TOKENS` entry then gets that entry set to
+    :data:`SURFACE_INK` for ``surface`` at group level. Group-level ink is
+    re-derived by design; a variant-level ink pin is a genuine tint and is
+    never re-derived.
 
     The copy is what the renderer reads for one surface pass; the caller keeps
     the original document as the manifest and hashing source.
@@ -306,19 +313,21 @@ def project_document(
     if surface not in SURFACES:
         raise IconCorpusError(f"surface {surface!r} is not one of {list(SURFACES)!r}")
     ink = SURFACE_INK[surface]
-    inherited = set(default_ink_tokens)
+    vocabulary = dict(defaults) if defaults is not None else {}
+    inherited = set(default_ink_tokens) | set(vocabulary)
     projected = deepcopy(dict(document))
     for entry in projected.values():
         if not isinstance(entry, dict):
             continue
         color_mappings = entry.get("color_mappings")
-        tokens = set(inherited)
-        if isinstance(color_mappings, Mapping):
-            tokens |= set(color_mappings)
-        paint = dict(color_mappings) if isinstance(color_mappings, Mapping) else {}
-        changed = False
+        original = dict(color_mappings) if isinstance(color_mappings, Mapping) else {}
+        paint = dict(original)
+        # defaults < group: fill only the tokens the group did not pin.
+        for token, value in vocabulary.items():
+            paint.setdefault(token, value)
+        changed = paint != original
         for token in INK_TOKENS:
-            if token in tokens:
+            if token in inherited or token in original:
                 paint[token] = ink
                 changed = True
         if changed:

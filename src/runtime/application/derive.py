@@ -14,7 +14,9 @@ staging + load-on-race). Behavior contract locked by the seed test suite:
 - All spine reads are READ-ONLY (AD-11 post-seed rule, AD-15).
 - Entry hash formulas per shared-data-contract Derivation-input hashing
   (adapters/hashing.py): palette = sha256(wh || template_set_hash),
-  effects = sha256(wh || catalog_hash), icons = sha256(peh || t_h || m_h).
+  effects = sha256(wh || catalog_hash), icons = sha256(peh || t_h || m_h),
+  where m_h is the mapping file plus its sibling defaults.yaml vocabulary
+  (or the mappings dir hashed canonically).
 - Adapters validate ``output_dir.name == expected_entry_hash`` and reject
   ``.staging-*`` names, so populate callbacks generate into
   ``staging/<entry_hash>`` and artifacts are drained into the staging
@@ -52,6 +54,7 @@ from runtime.adapters.hashing import (
     canonical_hash_dir,
     effects_entry_hash,
     hash_file,
+    icon_mappings_hash,
     icons_entry_hash,
     skin_entry_hash,
 )
@@ -335,6 +338,21 @@ def _hash_path_input(path: Path, what: str) -> str:
     raise RuntimeError(f"{what} path missing: {path}")
 
 
+def _hash_icon_mappings_input(path: Path) -> str:
+    """Hash the icon-mappings input, including its vocabulary ``defaults.yaml``.
+
+    Mirrors the adapter's key (``hashing.icon_mappings_hash``): a dir hashes
+    canonically, a mapping file folds the sibling defaults so a vocabulary
+    edit invalidates the icons entry.
+    """
+    if not path.exists():
+        raise RuntimeError(f"icon mappings path missing: {path}")
+    try:
+        return icon_mappings_hash(path)
+    except OSError as exc:
+        raise RuntimeError(f"cannot hash icon mappings {path}: {exc}") from exc
+
+
 def ensure_palette_entry_complete(target: Path, seeder: CacheSeeder) -> bool:
     """Validate a palette cache hit's completeness; evict incomplete entries.
 
@@ -451,7 +469,7 @@ class DerivationPipeline:
         return icons_entry_hash(
             palette_entry_hash,
             _hash_path_input(templates_dir, "icon templates"),
-            _hash_path_input(mappings_path, "icon mappings"),
+            _hash_icon_mappings_input(mappings_path),
         )
 
     def ensure_palette(
@@ -601,7 +619,7 @@ class DerivationPipeline:
         mappings_path = require_input("icon_mappings", self._install_spine)
 
         templates_hash = _hash_path_input(templates_dir, "icon templates")
-        mappings_hash_val = _hash_path_input(mappings_path, "icon mappings")
+        mappings_hash_val = _hash_icon_mappings_input(mappings_path)
 
         ieh = icons_entry_hash(palette_entry_hash, templates_hash, mappings_hash_val)
         target = cache_entry_path(self._state_root, "icons", ieh)

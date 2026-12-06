@@ -257,6 +257,44 @@ class TestSurfaceInkProjection:
         project_document(DOCUMENT, "dark-glass")
         assert DOCUMENT["bluetooth"]["color_mappings"]["COLOR_FOREGROUND"] == "on_backdrop"
 
+    def test_defaults_fill_a_token_no_group_or_variant_pins(self) -> None:
+        """The live BUG-024 shape: a template token declared only in defaults."""
+        defaults = {"COLOR_BACKGROUND": "surface", "COLOR_SECONDARY": "secondary"}
+        projected = project_document(DOCUMENT, "wallpaper", defaults=defaults)
+        assert projected["network"]["color_mappings"]["COLOR_BACKGROUND"] == "surface"
+        assert projected["network"]["color_mappings"]["COLOR_SECONDARY"] == "secondary"
+        # A group that declared no color_mappings at all still gets the map.
+        document = {"plain": {"surface": "wallpaper", "variants": []}}
+        projected = project_document(document, "solid", defaults=defaults)
+        assert projected["plain"]["color_mappings"] == defaults
+
+    def test_group_pin_beats_the_vocabulary_default(self) -> None:
+        defaults = {"COLOR_ACCENT": "secondary", "COLOR_BACKGROUND": "surface"}
+        projected = project_document(DOCUMENT, "wallpaper", defaults=defaults)
+        # BATTERY pins COLOR_ACCENT: primary; the default must not overwrite it.
+        assert projected["battery"]["color_mappings"]["COLOR_ACCENT"] == "primary"
+        # A token the group left out is filled by the default.
+        assert projected["battery"]["color_mappings"]["COLOR_BACKGROUND"] == "surface"
+
+    def test_variant_pin_beats_the_vocabulary_default(self) -> None:
+        defaults = {"COLOR_FOREGROUND": "on_surface"}
+        projected = project_document(DOCUMENT, "dark-glass", defaults=defaults)
+        # bluetooth-on-badge pins its own tint at variant level and keeps it.
+        assert projected["bluetooth"]["variants"][2]["color_mappings"] == {
+            "COLOR_FOREGROUND": "primary"
+        }
+        # The group-level forced surface ink still overrides the default.
+        assert projected["bluetooth"]["color_mappings"]["COLOR_FOREGROUND"] == "on_surface"
+
+    def test_defaults_merge_leaves_the_manifest_unchanged(self) -> None:
+        before = manifest_bytes(DOCUMENT)
+        project_document(
+            DOCUMENT,
+            "wallpaper",
+            defaults={"COLOR_BACKGROUND": "surface", "COLOR_FOREGROUND": "on_surface"},
+        )
+        assert manifest_bytes(DOCUMENT) == before
+
     def test_surface_ink_table_is_the_contract(self) -> None:
         assert SURFACE_INK == {
             "wallpaper": "on_backdrop",

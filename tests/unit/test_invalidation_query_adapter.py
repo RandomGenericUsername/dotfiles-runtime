@@ -153,6 +153,16 @@ class TestStaleDetection:
         stale = adapter.compare_against_meta(recorded, adapter.recompute_input_hashes())
         assert stale == frozenset({"icons"})
 
+    def test_defaults_edit_stales_icons_only(self, tmp_path: Path) -> None:
+        """BUG-024: the vocabulary file is part of the icons input."""
+        adapter, spine = _make_adapter(tmp_path)
+        recorded = _seed_warm_entries(adapter, adapter._state_root)
+        (spine["icon_mappings"].parent / "defaults.yaml").write_text(
+            "defaults:\n  COLOR_BACKGROUND: surface\n", encoding="utf-8"
+        )
+        stale = adapter.compare_against_meta(recorded, adapter.recompute_input_hashes())
+        assert stale == frozenset({"icons"})
+
     def test_absent_spine_input_is_stale(self, tmp_path: Path) -> None:
         adapter, _ = _make_adapter(tmp_path, palette_producer=None)
         recorded = {

@@ -16,6 +16,7 @@ from runtime.adapters.hashing import (
     effects_entry_hash,
     hash_file,
     hash_file_bytes,
+    icon_mappings_hash,
     icons_entry_hash,
     palette_entry_hash,
     skin_entry_hash,
@@ -75,6 +76,48 @@ def test_canonical_hash_dir_file_content_change_invalidates(tmp_path: Path) -> N
     p.write_bytes(b"v2")
     hash_v2 = canonical_hash_dir(d)
     assert hash_v1 != hash_v2
+
+
+def test_icon_mappings_hash_combines_the_file_and_defaults(tmp_path: Path) -> None:
+    mappings = tmp_path / "icons.yaml"
+    mappings.write_text("battery:\n  variants: []\n", encoding="utf-8")
+    defaults = tmp_path / "defaults.yaml"
+    defaults.write_text("defaults:\n  COLOR_BACKGROUND: surface\n", encoding="utf-8")
+
+    combined = icon_mappings_hash(mappings)
+    assert combined != hash_file(mappings)
+    assert len(combined) == 64
+
+    # A vocabulary-only edit is an icons-input edit.
+    defaults.write_text("defaults:\n  COLOR_BACKGROUND: surface_container\n", encoding="utf-8")
+    assert icon_mappings_hash(mappings) != combined
+
+    # And the mapping file still participates.
+    defaults.write_text("defaults:\n  COLOR_BACKGROUND: surface\n", encoding="utf-8")
+    assert icon_mappings_hash(mappings) == combined
+    mappings.write_text("battery:\n  variants: [changed]\n", encoding="utf-8")
+    assert icon_mappings_hash(mappings) != combined
+
+
+def test_icon_mappings_hash_without_defaults_keeps_the_legacy_file_hash(
+    tmp_path: Path,
+) -> None:
+    mappings = tmp_path / "icons.yaml"
+    mappings.write_text("battery:\n  variants: []\n", encoding="utf-8")
+    assert icon_mappings_hash(mappings) == hash_file(mappings)
+
+
+def test_icon_mappings_hash_of_a_dir_is_the_canonical_dir_hash(tmp_path: Path) -> None:
+    mappings_dir = tmp_path / "icon-mappings"
+    mappings_dir.mkdir()
+    (mappings_dir / "icons.yaml").write_text("battery: {}\n", encoding="utf-8")
+    (mappings_dir / "defaults.yaml").write_text("defaults: {}\n", encoding="utf-8")
+    assert icon_mappings_hash(mappings_dir) == canonical_hash_dir(mappings_dir)
+
+
+def test_icon_mappings_hash_rejects_a_missing_path(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        icon_mappings_hash(tmp_path / "missing.yaml")
 
 
 def test_canonical_hash_dir_add_remove_file_invalidates(tmp_path: Path) -> None:

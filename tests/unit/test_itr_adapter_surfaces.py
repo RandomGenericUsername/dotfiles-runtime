@@ -26,7 +26,12 @@ import pytest
 import yaml
 
 from runtime.adapters.cache import match_entry_artifacts
-from runtime.adapters.hashing import canonical_hash_dir, hash_file, icons_entry_hash
+from runtime.adapters.hashing import (
+    canonical_hash_dir,
+    hash_file,
+    icon_mappings_hash,
+    icons_entry_hash,
+)
 from runtime.adapters.itr_adapter import ItrAdapter
 from runtime.domain.icon_corpus import manifest_bytes
 
@@ -38,13 +43,20 @@ PALETTE = {
     "on_backdrop": "#0a0b0c",
     "on_surface": "#d1d2d3",
     "primary": "#3aa76d",
+    "secondary": "#8a8b8c",
     "surface": "#1a1b1c",
     "foreground": "#ffffff",
 }
 
 TOKEN = re.compile(r"\{\{([A-Z0-9_]+)\}\}")
 
-DEFAULTS = "defaults:\n  COLOR_FOREGROUND: on_surface\n"
+DEFAULTS = (
+    "defaults:\n"
+    "  COLOR_FOREGROUND: on_surface\n"
+    "  COLOR_BACKGROUND: surface\n"
+    "  COLOR_SECONDARY: secondary\n"
+    "  COLOR_ACCENT: secondary\n"
+)
 
 ICONS_YAML = """
 battery:
@@ -145,6 +157,11 @@ TEMPLATE_WITH_ACCENT = (
     '<svg xmlns="http://www.w3.org/2000/svg"><path stroke="{{COLOR_FOREGROUND}}"/>'
     '<path fill="{{COLOR_ACCENT}}"/></svg>\n'
 )
+#: The live BUG-024 shape: COLOR_BACKGROUND is declared ONLY in defaults.yaml.
+TEMPLATE_WITH_BACKGROUND = (
+    '<svg xmlns="http://www.w3.org/2000/svg"><path stroke="{{COLOR_FOREGROUND}}"/>'
+    '<path fill="{{COLOR_ACCENT}}"/><path fill="{{COLOR_BACKGROUND}}"/></svg>\n'
+)
 
 
 @pytest.fixture(name="corpus")
@@ -160,7 +177,7 @@ def fixture_corpus(tmp_path: Path) -> dict[str, Path]:
         "battery/icon.svg": TEMPLATE_WITH_ACCENT,
         "bluetooth/rune.svg": TEMPLATE,
         "bluetooth/badge.svg": TEMPLATE,
-        "microphone/icon.svg": TEMPLATE_WITH_ACCENT,
+        "microphone/icon.svg": TEMPLATE_WITH_BACKGROUND,
         "network/default.svg": TEMPLATE,
         "network/bold.svg": TEMPLATE,
     }.items():
@@ -201,15 +218,12 @@ def fixture_renders(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         templates = Path(env["ICON_RENDERER__TEMPLATES__DIR"])
         mapping_file = Path(args[2])
         document = yaml.safe_load(mapping_file.read_text())
-        defaults = (
-            yaml.safe_load((mapping_file.parent / "defaults.yaml").read_text())["defaults"]
-            if (mapping_file.parent / "defaults.yaml").is_file()
-            else {}
-        )
         out.mkdir(parents=True, exist_ok=True)
         for entry in document.values():
             for variant in entry["variants"]:
-                tokens: dict[str, str] = dict(defaults)
+                # Like the real itr: only the mapping document it was handed is
+                # consulted. Defaults must already be projected into it.
+                tokens: dict[str, str] = {}
                 tokens.update(entry.get("color_mappings") or {})
                 tokens.update(variant.get("color_mappings") or {})
                 body = (templates / variant["template"]).read_text()
@@ -231,7 +245,7 @@ def _render(corpus: dict[str, Path], *, mappings: Path | None = None) -> tuple[A
     entry_hash = icons_entry_hash(
         PALETTE_HASH,
         canonical_hash_dir(templates),
-        hash_file(mappings_path) if mappings_path.is_file() else canonical_hash_dir(mappings_path),
+        icon_mappings_hash(mappings_path),
     )
     output_dir = corpus["tmp"] / "state" / "cache" / "icons" / entry_hash
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -321,6 +335,37 @@ class TestSurfaceInk:
         _entry, out = _render(corpus)
         assert PALETTE["on_backdrop"] in (out / "wifi-full-default.svg").read_text()
 
+    def test_token_declared_only_in_defaults_reaches_the_renderer(
+        self, corpus: dict[str, Path], renders: list[list[str]]
+    ) -> None:
+        """BUG-024: ``COLOR_BACKGROUND`` is pinned by no group or variant."""
+        _entry, out = _render(corpus)
+        for surface in ("wallpaper", "dark-glass"):
+            body = (out / f"microphone-mic-on@{surface}.svg").read_text()
+            assert PALETTE["surface"] in body
+            assert "{{" not in body
+
+    def test_a_group_pin_beats_the_vocabulary_default(
+        self, corpus: dict[str, Path], renders: list[list[str]]
+    ) -> None:
+        """``battery`` pins COLOR_ACCENT: primary; defaults say secondary."""
+        _entry, out = _render(corpus)
+        body = (out / "battery-0@wallpaper.svg").read_text()
+        assert PALETTE["primary"] in body
+        assert PALETTE["secondary"] not in body
+
+    def test_icons_entry_key_includes_the_defaults(
+        self, corpus: dict[str, Path], renders: list[list[str]]
+    ) -> None:
+        entry, _out = _render(corpus)
+        mappings_path = corpus["mappings"] / "icons.yaml"
+        assert entry.input_mappings_hash == icon_mappings_hash(mappings_path)
+        (corpus["mappings"] / "defaults.yaml").write_text(
+            DEFAULTS.replace("COLOR_BACKGROUND: surface", "COLOR_BACKGROUND: surface_container"),
+            encoding="utf-8",
+        )
+        assert icon_mappings_hash(mappings_path) != entry.input_mappings_hash
+
 
 class TestManifestProducer:
     def test_manifest_is_written_beside_the_artifacts(
@@ -329,6 +374,17 @@ class TestManifestProducer:
         _entry, out = _render(corpus)
         document = yaml.safe_load((corpus["mappings"] / "icons.yaml").read_text())
         assert (out / "icons.json").read_bytes() == manifest_bytes(document)
+
+    def test_manifest_is_unchanged_by_the_defaults_merge(
+        self, corpus: dict[str, Path], renders: list[list[str]]
+    ) -> None:
+        """The manifest and the hash source stay the authored document."""
+        _entry, out = _render(corpus)
+        source = yaml.safe_load((corpus["mappings"] / "icons.yaml").read_text())
+        manifest = json.loads((out / "icons.json").read_text())
+        assert "defaults" not in manifest
+        assert manifest["microphone"]["color_mappings"] == {"COLOR_ACCENT": "primary"}
+        assert manifest["bluetooth"] == source["bluetooth"]
 
     def test_manifest_carries_every_v2_field(
         self, corpus: dict[str, Path], renders: list[list[str]]

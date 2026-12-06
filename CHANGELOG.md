@@ -1,3 +1,27 @@
+## v1.7.3 — 2026-12-05
+
+Fix every converge failing when a template token is declared only in the icon
+vocabulary defaults (`BUG-024`).
+
+- The per-surface render projection now merges
+  `icons/mappings/defaults.yaml` `defaults:` into each group's
+  `color_mappings` for keys the group did not pin. Precedence is
+  `defaults < group < variant`: a group pin wins, and variant maps are copied
+  verbatim (a variant ink pin stays a genuine tint). Surface ink forcing
+  (`COLOR_FOREGROUND`/`COLOR_JOIN`) is unchanged. A token such as
+  `COLOR_BACKGROUND` declared only in defaults now reaches `itr`, instead of
+  failing closed with `Placeholder '{{COLOR_BACKGROUND}}' has no entry in
+  color_mappings`.
+- The icons input hash now includes `defaults.yaml`
+  (`hashing.icon_mappings_hash`): a mapping directory hashes with
+  `canonical_hash_dir`, a mapping file is combined with its sibling defaults
+  as `sha256("icons.mappings.v1\n" + mapping_hash + "\x00" + defaults_hash)`.
+  A defaults-only edit therefore invalidates the icons entry, and the adapter,
+  derivation pipeline and invalidation recompute all use the one helper.
+- The consumer manifest (`icons.json`) and the corpus-hash source remain the
+  authored document; only the temporary per-surface render copy gains the
+  defaults. The legacy pre-surface render path is unchanged.
+
 ## v1.7.2 — 2026-11-30
 
 Consume contracts v0.14.0 so the seed accepts the additive `surface.overlay`
