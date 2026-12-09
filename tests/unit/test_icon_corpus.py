@@ -338,3 +338,77 @@ class TestManifestProjection:
         # Sorted keys: the consumer's projection and the composition's drift
         # script both serialise this way, so a re-serialisation is a no-op.
         assert payload.index(b'"battery"') < payload.index(b'"bluetooth"')
+
+
+# ---- schema_major 3: where-it-draws settings and explicit substitutes ----
+
+
+BLUETOOTH_V3: dict[str, Any] = {
+    "surface": "wallpaper",
+    "serves": ["wallpaper", "dark-glass"],
+    "styles": ["rune", "badge"],
+    "category_styles": {"panel": "badge"},
+    "substitutions": {"bluetooth-off/badge": "not_drawn"},
+    "color_mappings": {"COLOR_FOREGROUND": "on_backdrop"},
+    "variants": [
+        {
+            "name": "bluetooth-on",
+            "state": "bluetooth-on",
+            "style": "rune",
+            "template": "status-bar/bluetooth/on/default/icon.svg",
+            "output": "bluetooth-on.svg",
+        },
+        {
+            "name": "bluetooth-on-badge",
+            "state": "bluetooth-on",
+            "style": "badge",
+            "template": "settings-panel/bluetooth/default/icon.svg",
+            "output": "bluetooth-on-badge.svg",
+        },
+    ],
+}
+
+
+def test_category_styles_select_by_where_the_place_lives() -> None:
+    corpus = IconCorpus.from_document({"bluetooth": BLUETOOTH_V3})
+    assert corpus is not None
+    group = corpus.groups["bluetooth"]
+    # The wallpaper band is the bar; every other surface is a panel.
+    assert group.style_for("wallpaper") == "rune"
+    assert group.style_for("dark-glass") == "badge"
+    assert group.style_for("solid") == "badge"
+
+
+def test_default_style_wins_when_no_category_matches() -> None:
+    document = {**BLUETOOTH_V3}
+    document.pop("category_styles")
+    document["default_style"] = "badge"
+    corpus = IconCorpus.from_document({"bluetooth": document})
+    assert corpus is not None
+    assert corpus.groups["bluetooth"].style_for("wallpaper") == "badge"
+
+
+def test_substitutions_are_parsed_and_validated() -> None:
+    corpus = IconCorpus.from_document({"bluetooth": BLUETOOTH_V3})
+    assert corpus is not None
+    assert corpus.groups["bluetooth"].substitutions == {
+        "bluetooth-off/badge": "not_drawn"
+    }
+
+    with pytest.raises(IconCorpusError, match=r"substitution key 'bad' must be"):
+        IconCorpus.from_document(
+            {"bluetooth": {**BLUETOOTH_V3, "substitutions": {"bad": "rune"}}}
+        )
+    with pytest.raises(IconCorpusError, match=r"must be 'not_drawn' or one of"):
+        IconCorpus.from_document(
+            {"bluetooth": {**BLUETOOTH_V3, "substitutions": {"on/badge": "nope"}}}
+        )
+
+
+def test_the_manifest_projection_carries_the_v3_fields() -> None:
+    manifest = manifest_document({"bluetooth": BLUETOOTH_V3})
+    assert manifest["schemaVersion"] == 3
+    assert manifest["bluetooth"]["category_styles"] == {"panel": "badge"}
+    assert manifest["bluetooth"]["substitutions"] == {
+        "bluetooth-off/badge": "not_drawn"
+    }

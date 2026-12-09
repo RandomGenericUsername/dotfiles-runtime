@@ -386,17 +386,18 @@ class TestManifestProducer:
         assert manifest["microphone"]["color_mappings"] == {"COLOR_ACCENT": "primary"}
         assert manifest["bluetooth"] == source["bluetooth"]
 
-    def test_manifest_carries_every_v2_field(
+    def test_manifest_carries_every_v3_field(
         self, corpus: dict[str, Path], renders: list[list[str]]
     ) -> None:
         _entry, out = _render(corpus)
         manifest = json.loads((out / "icons.json").read_text())
-        assert manifest["schemaVersion"] == 2
+        assert manifest["schemaVersion"] == 3
         bluetooth = manifest["bluetooth"]
         assert bluetooth["surface"] == "wallpaper"
         assert bluetooth["serves"] == ["wallpaper", "dark-glass"]
         assert bluetooth["styles"] == ["rune", "badge"]
         assert bluetooth["surface_styles"] == {"wallpaper": "rune", "dark-glass": "badge"}
+        # schema_major 3 passthrough: the corpus fixture also carries
         assert [row["state"] for row in bluetooth["variants"]] == [
             "bluetooth-on",
             "bluetooth-off",

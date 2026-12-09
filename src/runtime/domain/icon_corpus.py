@@ -1,4 +1,4 @@
-"""schema_major 2 icon corpus — the render plan and the consumer manifest.
+"""schema_major 3 icon corpus — the render plan and the consumer manifest.
 
 Pure data: the input is the ALREADY-PARSED ``icons/mappings/icons.yaml``
 document (a mapping of group name -> group entry), and the output is
@@ -10,19 +10,23 @@ document (a mapping of group name -> group entry), and the output is
 
 WHY THIS LIVES HERE (REQ-149 slice 6). The corpus declares the surface as a
 render dimension: a group declares ``surface`` + ``serves``, a styled group
-declares ``styles`` and ``surface_styles``, and a multi-surface group's artifact
-is ``<output stem>@<surface>.svg`` rendered with that surface's ink. The
-consumer (``ags-platform`` v1.4.0) resolves
+declares ``styles`` and its where-it-draws settings, and a multi-surface
+group's artifact is ``<output stem>@<surface>.svg`` rendered with that
+surface's ink. The consumer (``ags-platform``) resolves
 ``(group, surface, state-key) -> row -> artifact`` from
 ``current/icons/<name>``; it never paints, so the runtime must bake the ink and
 derive the name. The same document is the manifest's source of truth, which is
 why one projection function serves both.
 
-THE STYLE AXIS. ``styles`` is a redraw axis, not a state vocabulary:
-``surface_styles[surface]`` (else ``styles[0]``) is what a *consumer* selects
-for a surface. The runtime renders the full ``state x style`` grid on every
-surface it serves, so any surface selection (including a flipped
-``surface_styles`` map) already has its artifact and no re-render is needed.
+THE STYLE AXIS (schema_major 3). ``styles`` is a redraw axis, not a state
+vocabulary. A place's drawing follows WHERE IT LIVES: ``category_styles[bar |
+panel]`` (else the legacy ``surface_styles[surface]``, else ``default_style``,
+else ``styles[0]``). The runtime renders the full ``state x style`` grid on
+every surface it serves, so any category selection (including a flipped
+``category_styles`` map) already has its artifact and no re-render is needed.
+A chosen style may have holes: a missing cell resolves through the explicit
+``substitutions`` (``<state>/<style>`` -> a drawn style, or ``not_drawn``) or
+prefills the default drawing — a consumer rule, not a render step.
 
 THE INK. A row's ink is the ``COLOR_FOREGROUND``/``COLOR_JOIN`` declaration of
 its group (``INK_TOKENS``; the corpus's own surface-ink rule). A row that pins
@@ -31,10 +35,9 @@ never re-derived. A row that inherits it gets the surface's role
 (:data:`SURFACE_INK`), which is what :func:`project_document` writes into the
 per-surface mapping copy handed to the renderer.
 
-A ``schema_major 1`` document (no group declares ``surface``) is not modelled:
+A pre-surface document (no group declares ``surface``) is not modelled:
 :meth:`IconCorpus.from_document` returns ``None`` and the caller keeps the
-pre-surface single-render path, so the pinned ``dotfiles-assets v1.0.0`` keeps
-working until the composition moves.
+pre-surface single-render path.
 """
 
 from __future__ import annotations
@@ -59,7 +62,7 @@ SURFACE_INK: Mapping[str, str] = {
 INK_TOKENS: tuple[str, ...] = ("COLOR_FOREGROUND", "COLOR_JOIN")
 
 #: Consumer manifest version: the corpus's ``schema_major`` this repo emits.
-MANIFEST_SCHEMA_VERSION = 2
+MANIFEST_SCHEMA_VERSION = 3
 
 #: Index suffix for multi-surface artifact names (``<stem>@<surface>.svg``).
 SURFACE_SUFFIX_SEPARATOR = "@"
@@ -92,17 +95,30 @@ class IconGroup:
     serves: tuple[str, ...]
     styles: tuple[str, ...]
     surface_styles: Mapping[str, str]
+    default_style: str | None
+    category_styles: Mapping[str, str]
+    substitutions: Mapping[str, str]
     variants: tuple[IconVariant, ...]
 
     def style_for(self, surface: str) -> str | None:
-        """The style a consumer selects on ``surface``.
+        """The style a consumer selects for ``surface``.
 
-        ``surface_styles[surface]`` when the map names it, else ``styles[0]``;
-        ``None`` for a group with no style axis (the row IS the variant).
+        ``category_styles[category]`` (schema_major 3) when set, else the
+        legacy ``surface_styles[surface]``, else ``default_style``, else
+        ``styles[0]``; ``None`` for a group with no style axis (the row IS the
+        variant). The category follows where the place lives: the wallpaper
+        band is the bar, every other surface is a panel.
         """
         if not self.styles:
             return None
-        return self.surface_styles.get(surface, self.styles[0])
+        category = "bar" if surface == "wallpaper" else "panel"
+        chosen = self.category_styles.get(category)
+        if chosen is not None:
+            return chosen
+        chosen = self.surface_styles.get(surface)
+        if chosen is not None:
+            return chosen
+        return self.default_style or self.styles[0]
 
     def rows_for(self, surface: str) -> tuple[IconVariant, ...]:
         """Every row that renders on ``surface`` (a row override narrows)."""
@@ -230,6 +246,73 @@ def _group(name: str, surface: Any, entry: Mapping[str, Any]) -> IconGroup:
                 )
             surface_styles[str(key)] = str(value)
 
+    default_style: str | None = None
+    default_style_raw = entry.get("default_style")
+    if default_style_raw is not None:
+        if not styles:
+            raise IconCorpusError(
+                f"group {name!r}: default_style is declared but the group has no styles"
+            )
+        if not isinstance(default_style_raw, str) or default_style_raw not in styles:
+            raise IconCorpusError(
+                f"group {name!r}: default_style {default_style_raw!r} is not one of "
+                f"the declared styles {list(styles)!r}"
+            )
+        default_style = default_style_raw
+
+    category_styles_raw = entry.get("category_styles")
+    category_styles: dict[str, str] = {}
+    if category_styles_raw is not None:
+        if not isinstance(category_styles_raw, Mapping):
+            raise IconCorpusError(
+                f"group {name!r}: category_styles must be a bar|panel -> style mapping"
+            )
+        if not styles:
+            raise IconCorpusError(
+                f"group {name!r}: category_styles is declared but the group has no styles"
+            )
+        for key, value in category_styles_raw.items():
+            if key not in ("bar", "panel"):
+                raise IconCorpusError(
+                    f"group {name!r}: category_styles names {key!r}, not a consumer "
+                    f"category ('bar', 'panel')"
+                )
+            if value not in styles:
+                raise IconCorpusError(
+                    f"group {name!r}: category_styles maps {key!r} to {value!r}, not one "
+                    f"of the declared styles {list(styles)!r}"
+                )
+            category_styles[str(key)] = str(value)
+
+    substitutions_raw = entry.get("substitutions")
+    substitutions: dict[str, str] = {}
+    if substitutions_raw is not None:
+        if not isinstance(substitutions_raw, Mapping):
+            raise IconCorpusError(
+                f"group {name!r}: substitutions must be a '<state>/<style>' -> style "
+                f"or 'not_drawn' mapping"
+            )
+        for raw_key, raw_target in substitutions_raw.items():
+            key = str(raw_key)
+            state_part, sep, style_part = key.partition("/")
+            if not sep or not state_part or not style_part or "/" in style_part:
+                raise IconCorpusError(
+                    f"group {name!r}: substitution key {key!r} must be "
+                    f"'<state>/<style>'"
+                )
+            if styles and style_part not in styles:
+                raise IconCorpusError(
+                    f"group {name!r}: substitution key {key!r} names style "
+                    f"{style_part!r}, not one of {list(styles)!r}"
+                )
+            target = str(raw_target)
+            if target != "not_drawn" and styles and target not in styles:
+                raise IconCorpusError(
+                    f"group {name!r}: substitution {key!r} -> {target!r} must be "
+                    f"'not_drawn' or one of {list(styles)!r}"
+                )
+            substitutions[key] = target
+
     variants_raw = entry.get("variants")
     if not isinstance(variants_raw, Sequence) or isinstance(variants_raw, str) or not variants_raw:
         raise IconCorpusError(f"group {name!r}: variants must be a non-empty list")
@@ -283,6 +366,9 @@ def _group(name: str, surface: Any, entry: Mapping[str, Any]) -> IconGroup:
         serves=serves,
         styles=styles,
         surface_styles=surface_styles,
+        default_style=default_style,
+        category_styles=category_styles,
+        substitutions=substitutions,
         variants=tuple(variants),
     )
 
