@@ -132,3 +132,67 @@ def read_desired_state(intent_path: Path) -> DesiredState | None:
         skin=skin,
         mode=mode,
     )
+
+
+def update_desired_wallpaper(intent_path: Path, wallpaper: str) -> bool:
+    """Persist an explicit ``wallpaper set`` into the declared intent file.
+
+    The selector/CLI applies a wallpaper imperatively. Without updating
+    ``desired.json`` the next reactive converge (for example an icon save)
+    would re-apply the old intent and silently flip the wallpaper back.
+
+    Returns ``True`` when the file was rewritten, ``False`` when there is no
+    desired document or it already names this wallpaper. Refuses symlinks and
+    malformed documents like :func:`read_desired_state`.
+    """
+    if not str(wallpaper).strip():
+        raise ValueError("desired state 'wallpaper' must be a non-empty string")
+    if intent_path.is_symlink():
+        raise ValueError(f"desired state is a symlink (refusing to follow): {intent_path}")
+    try:
+        fd = os.open(intent_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError(
+                f"desired state is a symlink (refusing to follow): {intent_path}"
+            ) from exc
+        raise ValueError(f"cannot read desired state {intent_path}: {exc}") from exc
+    try:
+        with os.fdopen(fd, "r", encoding="utf-8") as f:
+            raw = f.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"cannot read desired state {intent_path}: {exc}") from exc
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"desired state is not valid JSON: {intent_path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"desired state must be a JSON object: {intent_path}")
+    if data.get("wallpaper") == wallpaper:
+        return False
+    data["wallpaper"] = wallpaper
+    # Validate the complete document before replacing anything.
+    tmp = intent_path.with_name(f".{intent_path.name}.tmp-{os.getpid()}")
+    try:
+        tmp_fd = os.open(
+            tmp,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+            0o600,
+        )
+        try:
+            with os.fdopen(tmp_fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(data, indent=2) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, intent_path)
+        except Exception:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        raise ValueError(f"cannot write desired state {intent_path}: {exc}") from exc
+    return True

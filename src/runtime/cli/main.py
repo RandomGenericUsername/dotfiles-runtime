@@ -760,6 +760,16 @@ def _run_wallpaper_set(
         )
         raise
     elapsed = time.monotonic() - started
+    if not suppress_history:
+        # Persist the explicit selection so a later reactive converge (e.g.
+        # an icon save) keeps this wallpaper instead of re-applying the old
+        # desired.json intent. The reactive path itself never rewrites intent.
+        try:
+            from runtime.adapters.desired_state_reader import update_desired_wallpaper
+
+            update_desired_wallpaper(_resolve_desired_path(), str(resolved))
+        except Exception as exc:  # noqa: BLE001 - intent update is best-effort
+            logger.warning("wallpaper set: could not update desired.json: %s", exc)
     state = reconcile_result.state
     assert state.palette is not None
     now = datetime.now(UTC).isoformat().replace("+00:00", "Z")

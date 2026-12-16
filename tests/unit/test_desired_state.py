@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from runtime.adapters.desired_state_reader import read_desired_state, resolve_desired_path
+from runtime.adapters.desired_state_reader import read_desired_state, resolve_desired_path, update_desired_wallpaper
 from runtime.domain.models import DesiredState
 
 VALID_HASH = "a" * 64
@@ -131,3 +131,28 @@ def test_model_is_frozen() -> None:
     state = DesiredState(wallpaper="/pics/w.jpg", keep=0, pinned=())
     with pytest.raises(dataclasses.FrozenInstanceError):
         state.keep = 9  # type: ignore[misc]
+
+
+def test_update_desired_wallpaper_persists_selection_and_preserves_intent(tmp_path: Path) -> None:
+    desired_file = _write(tmp_path, {**VALID_DOC, "skin": "terminal-host", "mode": "dark"})
+    assert update_desired_wallpaper(desired_file, "/pics/new.jpg") is True
+    desired = read_desired_state(desired_file)
+    assert desired is not None
+    assert desired.wallpaper == "/pics/new.jpg"
+    assert desired.skin == "terminal-host"
+    assert desired.mode == "dark"
+    assert desired.pinned == (VALID_HASH,)
+    # An identical selection is a no-op.
+    assert update_desired_wallpaper(desired_file, "/pics/new.jpg") is False
+
+
+def test_update_desired_wallpaper_absent_is_noop_and_symlink_refused(tmp_path: Path) -> None:
+    desired_file = _intent_path(tmp_path)
+    assert update_desired_wallpaper(desired_file, "/pics/new.jpg") is False
+    assert not desired_file.exists()
+    target = tmp_path / "real.json"
+    target.write_text(json.dumps(VALID_DOC), encoding="utf-8")
+    desired_file.parent.mkdir(parents=True, exist_ok=True)
+    desired_file.symlink_to(target)
+    with pytest.raises(ValueError, match="symlink"):
+        update_desired_wallpaper(desired_file, "/pics/new.jpg")
