@@ -37,8 +37,10 @@ a render dimension, so one ``itr render`` is no longer the whole job:
   group that serves more than one surface, the unchanged bare ``<stem>.svg``
   otherwise. Single-surface groups keep byte-identical names, so external
   references (wlogout's CSS) never move. The projection also carries the
-  sibling ``defaults.yaml`` vocabulary (``defaults < group < variant``), so a
-  template token declared only as a vocabulary default still reaches ``itr``.
+  sibling ``defaults.yaml`` vocabulary and the group ``style_mappings`` layer,
+  so the renderer resolves ``defaults < group < style_mappings[variant.style]
+  < variant`` and a template token declared only as a vocabulary default still
+  reaches ``itr``.
 - ``defaults.yaml`` participates in the icons entry hash
   (``hashing.icon_mappings_hash``), so editing the vocabulary re-renders.
 - The SAME mapping file is projected to ``icons.json``
@@ -621,9 +623,11 @@ class ItrAdapter(IIconRenderer):
 
         Each pass reads a temporary mapping copy whose group-level ink tokens
         resolve to that surface's role; variant ink pins are left alone (they
-        are genuine tints). Assembly names every claimed artifact from the
-        corpus itself, so a missing render is a loud failure, never a silently
-        blank widget.
+        are genuine tints). Group ``style_mappings`` and variant ``style`` are
+        carried verbatim, so the pinned ``itr`` (v0.7.5+) applies the style
+        layer between group and variant. Assembly names every claimed artifact
+        from the corpus itself, so a missing render is a loud failure, never a
+        silently blank widget.
         """
         surfaces = corpus.surfaces()
         if not surfaces:

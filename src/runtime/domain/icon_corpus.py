@@ -98,6 +98,7 @@ class IconGroup:
     default_style: str | None
     category_styles: Mapping[str, str]
     substitutions: Mapping[str, str]
+    style_mappings: Mapping[str, Mapping[str, str]]
     variants: tuple[IconVariant, ...]
 
     def style_for(self, surface: str) -> str | None:
@@ -313,6 +314,31 @@ def _group(name: str, surface: Any, entry: Mapping[str, Any]) -> IconGroup:
                 )
             substitutions[key] = target
 
+    style_mappings_raw = entry.get("style_mappings")
+    style_mappings: dict[str, dict[str, str]] = {}
+    if style_mappings_raw is not None:
+        if not isinstance(style_mappings_raw, Mapping):
+            raise IconCorpusError(
+                f"group {name!r}: style_mappings must be a style -> token map mapping"
+            )
+        if not styles:
+            raise IconCorpusError(
+                f"group {name!r}: style_mappings is declared but the group has no styles"
+            )
+        for style, tokens_raw in style_mappings_raw.items():
+            if style not in styles:
+                raise IconCorpusError(
+                    f"group {name!r}: style_mappings names style {style!r}, not one of "
+                    f"the declared styles {list(styles)!r}"
+                )
+            if not isinstance(tokens_raw, Mapping):
+                raise IconCorpusError(
+                    f"group {name!r}: style_mappings[{style!r}] must be a token map"
+                )
+            style_mappings[str(style)] = {
+                str(token): str(value) for token, value in tokens_raw.items()
+            }
+
     variants_raw = entry.get("variants")
     if not isinstance(variants_raw, Sequence) or isinstance(variants_raw, str) or not variants_raw:
         raise IconCorpusError(f"group {name!r}: variants must be a non-empty list")
@@ -369,6 +395,7 @@ def _group(name: str, surface: Any, entry: Mapping[str, Any]) -> IconGroup:
         default_style=default_style,
         category_styles=category_styles,
         substitutions=substitutions,
+        style_mappings=style_mappings,
         variants=tuple(variants),
     )
 
@@ -383,9 +410,14 @@ def project_document(
     """A copy of ``document`` ready for one surface render pass.
 
     The vocabulary ``defaults`` (``icons/mappings/defaults.yaml`` ``defaults:``
-    map) fill every ``color_mappings`` key a group did not pin, with precedence
-    ``defaults < group < variant``: a group pin always wins and variant maps are
-    copied verbatim, so a per-variant override remains the highest priority.
+    map) fill every ``color_mappings`` key a group did not pin. The effective
+    merge order is ``defaults < group < style_mappings[<variant's style>] <
+    variant``: a group pin always wins over a default, a style layer overrides
+    the group for every variant of that style, and variant maps are copied
+    verbatim so a per-variant override remains the highest priority. The
+    ``style_mappings`` layer is carried verbatim in the projected copy for the
+    renderer to apply between group and variant; an absent ``style_mappings``
+    key contributes no layer and leaves the projection unchanged.
 
     Every group that declares (or, through ``default_ink_tokens``/``defaults``,
     inherits) an :data:`INK_TOKENS` entry then gets that entry set to
@@ -408,7 +440,9 @@ def project_document(
         color_mappings = entry.get("color_mappings")
         original = dict(color_mappings) if isinstance(color_mappings, Mapping) else {}
         paint = dict(original)
-        # defaults < group: fill only the tokens the group did not pin.
+        # defaults < group: fill only the tokens the group did not pin. The
+        # style_mappings layer stays verbatim beside this map so the renderer
+        # resolves defaults < group < style_mappings[variant.style] < variant.
         for token, value in vocabulary.items():
             paint.setdefault(token, value)
         changed = paint != original
@@ -425,8 +459,11 @@ def manifest_document(document: Mapping[str, Any]) -> dict[str, Any]:
     """The ``icons.json`` projection: every group verbatim + ``schemaVersion``.
 
     Nothing is dropped or renamed: the consumer gates `surface`, `serves`,
-    `styles`, `surface_styles`, each row's `state`/`style`/`surface` and the
-    pass-through data (`bar_mappings`, `color_mappings`, `template`, `output`).
+    `styles`, `surface_styles`, `category_styles`, `substitutions`,
+    `style_mappings`, each row's `state`/`style`/`surface` and the pass-through
+    data (`bar_mappings`, `color_mappings`, `template`, `output`). The group
+    `style_mappings` block and every variant `style` are carried verbatim, the
+    same way group `color_mappings` is.
     """
     if MANIFEST_SCHEMA_VERSION < 2:  # pragma: no cover - compile-time guard
         raise IconCorpusError("manifest schemaVersion must stay at 2 or above")

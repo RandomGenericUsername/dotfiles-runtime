@@ -183,6 +183,116 @@ def test_real_itr_renders_a_token_declared_only_in_defaults(tmp_path: Path) -> N
     assert "#1a1b1c" in wallpaper and "#1a1b1c" in dark_glass
 
 
+def test_real_itr_honors_style_mappings_precedence(tmp_path: Path) -> None:
+    """The pinned itr v0.7.5 resolves defaults < group < style < variant."""
+    itr_bin = _itr_bin()
+    if itr_bin is None:
+        pytest.skip("itr not found: set ITR_BIN or put the pinned itr on PATH")
+
+    palette_hash = "e" * 64
+    palette_entry = tmp_path / "state" / "cache" / "palettes" / palette_hash
+    palette_entry.mkdir(parents=True, exist_ok=True)
+    (palette_entry / "colors.yaml").write_text(
+        "mode: \"dark\"\n"
+        f'on_backdrop: "{ON_BACKDROP}"\n'
+        f'on_surface: "{ON_SURFACE}"\n'
+        f'primary: "{PRIMARY}"\n'
+        'secondary: "#8a8b8c"\n'
+        'error: "#ba1a1a"\n'
+        'surface: "#1a1b1c"\n',
+        encoding="utf-8",
+    )
+
+    templates_dir = tmp_path / "icon-templates"
+    (templates_dir / "badge").mkdir(parents=True)
+    (templates_dir / "badge" / "icon.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<path stroke="{{COLOR_FOREGROUND}}"/>'
+        '<rect fill="{{COLOR_BACKGROUND}}"/>'
+        '<path fill="{{COLOR_ACCENT}}"/>'
+        "</svg>\n",
+        encoding="utf-8",
+    )
+
+    mappings_dir = tmp_path / "icon-mappings"
+    mappings_dir.mkdir()
+    mappings_path = mappings_dir / "icons.yaml"
+    mappings_path.write_text(
+        "badge:\n"
+        "  surface: wallpaper\n"
+        "  serves:\n"
+        "    - wallpaper\n"
+        "    - dark-glass\n"
+        "  styles:\n"
+        "    - default\n"
+        "    - bold\n"
+        "  color_mappings:\n"
+        "    COLOR_ACCENT: secondary\n"
+        "  style_mappings:\n"
+        "    bold:\n"
+        "      COLOR_ACCENT: primary\n"
+        "  variants:\n"
+        "    - name: badge-default\n"
+        "      state: default\n"
+        "      style: default\n"
+        "      template: badge/icon.svg\n"
+        "      output: badge-default.svg\n"
+        "    - name: badge-bold\n"
+        "      state: bold\n"
+        "      style: bold\n"
+        "      template: badge/icon.svg\n"
+        "      output: badge-bold.svg\n"
+        "    - name: badge-bold-pinned\n"
+        "      state: pinned\n"
+        "      style: bold\n"
+        "      template: badge/icon.svg\n"
+        "      output: badge-bold-pinned.svg\n"
+        "      color_mappings:\n"
+        "        COLOR_ACCENT: error\n",
+        encoding="utf-8",
+    )
+    (mappings_dir / "defaults.yaml").write_text(
+        "defaults:\n"
+        "  COLOR_FOREGROUND: on_surface\n"
+        "  COLOR_BACKGROUND: surface\n",
+        encoding="utf-8",
+    )
+
+    ih = icons_entry_hash(
+        palette_hash, canonical_hash_dir(templates_dir), icon_mappings_hash(mappings_path)
+    )
+    output_dir = tmp_path / "state" / "cache" / "icons" / ih
+
+    adapter = ItrAdapter(
+        itr_bin=itr_bin,
+        templates_dir=templates_dir,
+        mappings_path=mappings_path,
+        palette_cache_dir=palette_entry,
+    )
+    adapter.render(palette_hash, templates_dir, mappings_path, output_dir)
+
+    default = (output_dir / "badge-default@wallpaper.svg").read_text()
+    bold = (output_dir / "badge-bold@wallpaper.svg").read_text()
+    pinned = (output_dir / "badge-bold-pinned@wallpaper.svg").read_text()
+    assert "#8a8b8c" in default and PRIMARY not in default
+    assert PRIMARY in bold and "#8a8b8c" not in bold
+    assert "#ba1a1a" in pinned and PRIMARY not in pinned
+    for body in (default, bold, pinned):
+        assert "{{" not in body
+        assert ON_BACKDROP in body
+        assert "#1a1b1c" in body
+
+    manifest = json.loads((output_dir / "icons.json").read_text())
+    assert manifest["badge"]["style_mappings"] == {
+        "bold": {"COLOR_ACCENT": "primary"}
+    }
+    assert [row["style"] for row in manifest["badge"]["variants"]] == [
+        "default",
+        "bold",
+        "bold",
+    ]
+
+
 def test_itr_renders_the_bluetooth_group_per_surface(tmp_path: Path) -> None:
     itr_bin = _itr_bin()
     if itr_bin is None:

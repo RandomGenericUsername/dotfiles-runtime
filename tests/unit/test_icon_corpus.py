@@ -412,3 +412,192 @@ def test_the_manifest_projection_carries_the_v3_fields() -> None:
     assert manifest["bluetooth"]["substitutions"] == {
         "bluetooth-off/badge": "not_drawn"
     }
+
+
+# ---- style_mappings: persistent style-level token layer (assets v2.1.0) ----
+
+
+STYLE_DOCUMENT: dict[str, Any] = {
+    "wifi": {
+        "surface": "wallpaper",
+        "styles": ["bare", "badge"],
+        "color_mappings": {"COLOR_ACCENT": "primary", "OPACITY_ARC": "1"},
+        "style_mappings": {
+            "badge": {
+                "COLOR_ACCENT": "secondary",
+                "COLOR_BACKGROUND": "surface_container",
+            }
+        },
+        "variants": [
+            {
+                "name": "wifi-full-bare",
+                "state": "full",
+                "style": "bare",
+                "template": "wifi/full/bare/icon.svg",
+                "output": "wifi-full-bare.svg",
+            },
+            {
+                "name": "wifi-full-badge",
+                "state": "full",
+                "style": "badge",
+                "template": "wifi/full/badge/icon.svg",
+                "output": "wifi-full-badge.svg",
+            },
+            {
+                "name": "wifi-low-badge-pinned",
+                "state": "low",
+                "style": "badge",
+                "template": "wifi/low/badge/icon.svg",
+                "output": "wifi-low-badge-pinned.svg",
+                "color_mappings": {"COLOR_ACCENT": "error"},
+            },
+        ],
+    }
+}
+
+
+def _effective_mappings(
+    entry: dict[str, Any],
+    variant: dict[str, Any],
+    defaults: dict[str, str],
+) -> dict[str, str]:
+    """Resolve like itr's ``resolve_mappings`` over the projected document."""
+    style_layer = (entry.get("style_mappings") or {}).get(variant.get("style"), {})
+    return {
+        **defaults,
+        **(entry.get("color_mappings") or {}),
+        **style_layer,
+        **(variant.get("color_mappings") or {}),
+    }
+
+
+def test_style_mappings_are_parsed_and_validated() -> None:
+    corpus = IconCorpus.from_document(STYLE_DOCUMENT)
+    assert corpus is not None
+    assert corpus.groups["wifi"].style_mappings == {
+        "badge": {
+            "COLOR_ACCENT": "secondary",
+            "COLOR_BACKGROUND": "surface_container",
+        }
+    }
+
+    with pytest.raises(IconCorpusError, match=r"style_mappings names style 'flat'"):
+        IconCorpus.from_document(
+            {
+                "wifi": {
+                    **STYLE_DOCUMENT["wifi"],
+                    "style_mappings": {"flat": {"COLOR_ACCENT": "primary"}},
+                }
+            }
+        )
+    with pytest.raises(IconCorpusError, match="style_mappings is declared but the group has no styles"):
+        IconCorpus.from_document(
+            {
+                "wifi": {
+                    "surface": "wallpaper",
+                    "style_mappings": {"default": {"COLOR_ACCENT": "primary"}},
+                    "variants": [
+                        {
+                            "name": "x",
+                            "template": "t.svg",
+                            "output": "x.svg",
+                        }
+                    ],
+                }
+            }
+        )
+    with pytest.raises(IconCorpusError, match=r"style_mappings\['badge'\] must be a token map"):
+        IconCorpus.from_document(
+            {
+                "wifi": {
+                    **STYLE_DOCUMENT["wifi"],
+                    "style_mappings": {"badge": "primary"},
+                }
+            }
+        )
+
+
+def test_project_document_precedence_defaults_group_style_variant() -> None:
+    defaults = {
+        "COLOR_ACCENT": "tertiary",
+        "COLOR_BACKGROUND": "surface",
+        "OPACITY_ARC": "0.5",
+    }
+    projected = project_document(STYLE_DOCUMENT, "wallpaper", defaults=defaults)
+    group = projected["wifi"]
+    variants = group["variants"]
+
+    # defaults < group: the group pin wins; unpinned tokens take the default.
+    assert group["color_mappings"]["COLOR_ACCENT"] == "primary"
+    assert group["color_mappings"]["OPACITY_ARC"] == "1"
+    assert group["color_mappings"]["COLOR_BACKGROUND"] == "surface"
+    # The style layer and variant maps are carried verbatim.
+    assert group["style_mappings"] == STYLE_DOCUMENT["wifi"]["style_mappings"]
+    assert variants == STYLE_DOCUMENT["wifi"]["variants"]
+
+    # bare: no style layer -> group accent + default background.
+    bare = _effective_mappings(group, variants[0], defaults)
+    assert bare["COLOR_ACCENT"] == "primary"
+    assert bare["COLOR_BACKGROUND"] == "surface"
+    assert bare["OPACITY_ARC"] == "1"
+
+    # badge: group < style -> style overrides both the group pin and the default.
+    badge = _effective_mappings(group, variants[1], defaults)
+    assert badge["COLOR_ACCENT"] == "secondary"
+    assert badge["COLOR_BACKGROUND"] == "surface_container"
+    assert badge["OPACITY_ARC"] == "1"
+
+    # badge with a variant pin: style < variant -> the variant wins.
+    pinned = _effective_mappings(group, variants[2], defaults)
+    assert pinned["COLOR_ACCENT"] == "error"
+    assert pinned["COLOR_BACKGROUND"] == "surface_container"
+
+
+def test_project_document_without_style_mappings_is_unchanged() -> None:
+    defaults = {"COLOR_BACKGROUND": "surface"}
+    projected = project_document(DOCUMENT, "wallpaper", defaults=defaults)
+    for entry in projected.values():
+        assert "style_mappings" not in entry
+    assert projected["network"]["color_mappings"] == {
+        "COLOR_FOREGROUND": "on_backdrop",
+        "OPACITY_ARC_1": "1",
+        "COLOR_BACKGROUND": "surface",
+    }
+    assert projected["network"]["variants"] == NETWORK["variants"]
+
+
+def test_style_mappings_projection_does_not_mutate_the_source() -> None:
+    before = manifest_bytes(STYLE_DOCUMENT)
+    project_document(
+        STYLE_DOCUMENT,
+        "wallpaper",
+        defaults={"COLOR_ACCENT": "tertiary", "COLOR_BACKGROUND": "surface"},
+    )
+    assert manifest_bytes(STYLE_DOCUMENT) == before
+    assert STYLE_DOCUMENT["wifi"]["color_mappings"] == {
+        "COLOR_ACCENT": "primary",
+        "OPACITY_ARC": "1",
+    }
+
+
+def test_manifest_carries_style_mappings_and_variant_style() -> None:
+    manifest = manifest_document(STYLE_DOCUMENT)
+    assert manifest["wifi"]["style_mappings"] == STYLE_DOCUMENT["wifi"]["style_mappings"]
+    assert [row["style"] for row in manifest["wifi"]["variants"]] == [
+        "bare",
+        "badge",
+        "badge",
+    ]
+    payload = manifest_bytes(STYLE_DOCUMENT)
+    decoded = json.loads(payload)
+    assert decoded["wifi"]["style_mappings"] == {
+        "badge": {
+            "COLOR_ACCENT": "secondary",
+            "COLOR_BACKGROUND": "surface_container",
+        }
+    }
+    # A style-layer edit changes the manifest bytes (the cache key hashes the
+    # authored mapping document, so this is also a new icons entry).
+    changed = json.loads(json.dumps(STYLE_DOCUMENT))
+    changed["wifi"]["style_mappings"]["badge"]["COLOR_ACCENT"] = "tertiary"
+    assert manifest_bytes(changed) != payload

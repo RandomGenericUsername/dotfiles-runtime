@@ -44,6 +44,7 @@ PALETTE = {
     "on_surface": "#d1d2d3",
     "primary": "#3aa76d",
     "secondary": "#8a8b8c",
+    "error": "#ba1a1a",
     "surface": "#1a1b1c",
     "foreground": "#ffffff",
 }
@@ -135,6 +136,10 @@ network:
     - bold
   color_mappings:
     COLOR_FOREGROUND: on_backdrop
+    COLOR_ACCENT: secondary
+  style_mappings:
+    bold:
+      COLOR_ACCENT: primary
   variants:
     - name: wifi-full-default
       state: wifi-full
@@ -146,6 +151,13 @@ network:
       style: bold
       template: network/bold.svg
       output: wifi-full-bold.svg
+    - name: wifi-low-bold-pinned
+      state: wifi-low
+      style: bold
+      template: network/bold.svg
+      output: wifi-low-bold-pinned.svg
+      color_mappings:
+        COLOR_ACCENT: error
   bar_mappings:
     widget: network
     states:
@@ -178,8 +190,8 @@ def fixture_corpus(tmp_path: Path) -> dict[str, Path]:
         "bluetooth/rune.svg": TEMPLATE,
         "bluetooth/badge.svg": TEMPLATE,
         "microphone/icon.svg": TEMPLATE_WITH_BACKGROUND,
-        "network/default.svg": TEMPLATE,
-        "network/bold.svg": TEMPLATE,
+        "network/default.svg": TEMPLATE_WITH_ACCENT,
+        "network/bold.svg": TEMPLATE_WITH_ACCENT,
     }.items():
         path = templates / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -221,10 +233,15 @@ def fixture_renders(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         out.mkdir(parents=True, exist_ok=True)
         for entry in document.values():
             for variant in entry["variants"]:
-                # Like the real itr: only the mapping document it was handed is
-                # consulted. Defaults must already be projected into it.
+                # Like the real itr v0.7.5: only the mapping document it was
+                # handed is consulted. Defaults must already be projected into
+                # it, and style_mappings[variant.style] sits between group and
+                # variant.
                 tokens: dict[str, str] = {}
                 tokens.update(entry.get("color_mappings") or {})
+                tokens.update(
+                    (entry.get("style_mappings") or {}).get(variant.get("style"), {})
+                )
                 tokens.update(variant.get("color_mappings") or {})
                 body = (templates / variant["template"]).read_text()
 
@@ -354,6 +371,25 @@ class TestSurfaceInk:
         assert PALETTE["primary"] in body
         assert PALETTE["secondary"] not in body
 
+    def test_style_mappings_override_the_group_and_reach_the_renderer(
+        self, corpus: dict[str, Path], renders: list[list[str]]
+    ) -> None:
+        """``network.bold`` style layer wins over the group/default layer."""
+        _entry, out = _render(corpus)
+        default = (out / "wifi-full-default.svg").read_text()
+        bold = (out / "wifi-full-bold.svg").read_text()
+        assert PALETTE["secondary"] in default
+        assert PALETTE["primary"] in bold
+        assert PALETTE["secondary"] not in bold
+
+    def test_variant_pin_beats_the_style_layer(
+        self, corpus: dict[str, Path], renders: list[list[str]]
+    ) -> None:
+        _entry, out = _render(corpus)
+        pinned = (out / "wifi-low-bold-pinned.svg").read_text()
+        assert PALETTE["error"] in pinned
+        assert PALETTE["primary"] not in pinned
+
     def test_icons_entry_key_includes_the_defaults(
         self, corpus: dict[str, Path], renders: list[list[str]]
     ) -> None:
@@ -414,6 +450,15 @@ class TestManifestProducer:
             "bluetooth-on": "bluetooth-on",
             "bluetooth-off": "bluetooth-off",
         }
+        # style_mappings and each row's style pass through verbatim.
+        assert manifest["network"]["style_mappings"] == {
+            "bold": {"COLOR_ACCENT": "primary"}
+        }
+        assert [row["style"] for row in manifest["network"]["variants"]] == [
+            "default",
+            "bold",
+            "bold",
+        ]
 
     def test_manifest_is_a_recorded_artifact_of_the_entry(
         self, corpus: dict[str, Path], renders: list[list[str]]
@@ -459,7 +504,7 @@ class TestPreSurfaceCorpus:
             "    COLOR_FOREGROUND: on_backdrop\n"
             "  variants:\n"
             "    - name: battery-0\n"
-            "      template: network/default.svg\n"
+            "      template: bluetooth/rune.svg\n"
             "      output: battery-0.svg\n",
             encoding="utf-8",
         )
