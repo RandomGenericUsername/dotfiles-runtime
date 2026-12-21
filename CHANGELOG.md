@@ -1,3 +1,30 @@
+## v2.0.3 — 2026-12-21
+
+Carry the persistent style-level token layer (`style_mappings`, dotfiles-assets
+v2.1.0 / schema_major 3) through the icon render projection, renderer input and
+consumer manifest (`REQ-156`, slice 3 of the cross-repo style-colors feature).
+
+- `domain.icon_corpus.IconGroup` parses and validates the optional group
+  `style_mappings` block (declared style keys, group must declare `styles`,
+  each value a token map). Absent `style_mappings` is a no-op.
+- `project_document` keeps the per-surface render copy's effective merge order
+  `defaults.yaml < group color_mappings < style_mappings[<variant's style>] <
+  variant color_mappings`: defaults still fill only group tokens the group did
+  not pin, the style layer is carried verbatim between group and variant, and
+  variant maps stay verbatim. Surface ink forcing and variant ink tints are
+  unchanged.
+- `manifest_document` / `manifest_bytes` (`icons.json`) carry the group
+  `style_mappings` block and every variant `style` verbatim, like the other
+  pass-through group fields. The icons cache key already hashes the authored
+  mapping document, so a style-rule edit is a new entry.
+- `ItrAdapter._render_surfaces` hands the projected copy (with `style_mappings`
+  intact) to the pinned `itr` v0.7.5, which applies the style layer in
+  `resolve_mappings`; no new invocation args and no `itr` pin lives in this
+  repo (the CLI is pinned in `dotfiles-v3` `cli-tools.yaml`).
+- Regression coverage: domain projection precedence (group < style < variant),
+  absent-key no-op, manifest pass-through, adapter rendering with a style-aware
+  renderer, and a real-`itr` integration proof against v0.7.5.
+
 ## v1.7.3 — 2026-12-05
 
 Fix every converge failing when a template token is declared only in the icon
